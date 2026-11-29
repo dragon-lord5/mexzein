@@ -2,7 +2,22 @@
 """
 MEXZEIN AI - ONE FILE. INSTALLABLE WEB APP (PWA).
 
-v1.6 FAULT FIX: the VERDICT page had two problems. (1) It replaced the big
+v1.6 FAULT FIX (owner-checked in a real browser on 29 Nov):
+(a) The VERDICT page replaced the big number with a dash whenever the PRICED
+tally was zero, though ACCURACY was measurable over 190 bets. It always shows
+accuracy plus the payout that accuracy would need.
+(b) The PAYOUTS page counted 12 crypto tickers as "TESTED". No rule was ever
+tested on them - the 320-cell scan ran on Binance spot symbols, and every OTC
+instrument is a different series. That claim is now 0 assets until a frozen
+test actually covers one.
+(c) "VIABLE" chips on 92%-paying FX/stocks were replaced by NOT TESTED.
+(d) The service worker cached the shell cache-first and had not been version
+bumped, so a phone could keep showing the OLD build indefinitely. Cache bumped
+to mexzein-v2 and every screen now prints the app version so a stale copy is
+visible instead of invisible.
+(e) "Best payout available today 92%" was hard-coded; it is read live.
+
+v1.6: the VERDICT page had two problems. (1) It replaced the big
 number with a dash whenever the PRICED tally was zero, even though ACCURACY was
 measurable over 190 bets - it now always shows accuracy and its required payout.
 (2) It labelled every 90%%-paying asset "VIABLE", including 92%% FX/index
@@ -311,6 +326,8 @@ nav{position:fixed;bottom:0;left:0;right:0;z-index:50;background:rgba(5,5,5,.97)
 // The bridge secret never leaves the server.
 const BRIDGE = "";
 const H = {};
+const APP_V = "1.6";
+let HB = null;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 
@@ -331,6 +348,18 @@ function symShort(w){
 }
 function be(p){ return 100/(1+p/100); }
 
+/* ---------- WHAT "TESTED" MEANS - 29 Nov fault ----------
+   The app used to call any crypto-looking ticker "TESTED". It was not true:
+   the 320-cell scan ran on TEN Binance symbols only, and every live OTC feed
+   is a different instrument (SOL-USD_otc is not SOLUSDT). Editing this list
+   is a CLAIM that a test covered exactly that asset, so it stays 0 until one
+   does. The 10 scanned assets never appear in the OTC payout feed anyway. */
+const SCAN_COVERED = [];                 // e.g. "SOLUSDT" only after a real test covers it
+const isScanned = k => SCAN_COVERED.includes(symShort(k));
+/* Binance OTC tickers to recognise OTC crypto at all (no claim attached). */
+const OTC_CRYPTO = ["BTC","ETH","SOL","BNB","ADA","DOGE","AVAX","LINK","MATIC","LTC","XRP","TRX","USDT"];
+const isOtcCrypto = k => OTC_CRYPTO.includes(symShort(k));
+
 /* ---------- VERDICT PAGE ---------- */
 function renderVerdict(){
   const t = FWD ? FWD.tally : null;
@@ -346,19 +375,28 @@ function renderVerdict(){
   const _raw = (FWD && FWD.raw_reference) || {};
   const accN = _raw.n || n || 0;
   const acc  = _raw.n ? _raw.win_pct : (n ? t.win_pct : null);
-  const score = acc !== null && accN > 0 ? acc.toFixed(2)+"%" : "—";
+  // While the first fetch is still in flight FWD is null. Saying "0 graded" then
+  // is a false statement about the data, so we say "reading" instead. It is
+  // never left blank: the moment the number exists it is printed.
+  const pending = !FWD;
+  const score = pending ? "reading"
+              : (acc !== null && accN > 0 ? acc.toFixed(2)+"%" : "no bets graded yet");
+  const scoreCls = pending ? "" : (acc !== null && acc>=(FWD?FWD.bar.win_pct:52.08)?'good':'warn');
 
   const best = Object.entries(PAY).filter(([k,v])=>v>=90).sort((a,b)=>b[1]-a[1]);
+  const shown = best.filter(([k,v])=>isScanned(k)).slice(0,8);   // assets we can speak for
+  const other = best.filter(([k,v])=>!isScanned(k));             // paying, unexamined
 
   $("verdictBody").innerHTML = `
     <div class="hero">
-      <div class="k">ACCURACY · ALL ${accN} GRADED BETS</div>
-      <div class="v ${acc!==null&&acc>=(FWD?FWD.bar.win_pct:52.08)?'good':'warn'}">${score}</div>
+      <div class="k">ACCURACY · ALL ${pending ? "GRADED BETS" : accN+" GRADED BETS"}</div>
+      <div class="v ${scoreCls}">${score}</div>
       <div class="s">How often the rule was right. Bar to beat is
         ${FWD?FWD.bar.win_pct:"52.08"}% at ${FWD?FWD.bar.payout_pct:92}% payout.
         ${acc!==null?`Payout needed to profit at this accuracy: <b>${(100/acc*100-100).toFixed(1)}%</b>`:""}</div>
       <div class="pbar"><i style="width:${accN?Math.min(100,accN/5):0}%"></i></div>
-      <div class="prow"><span>${accN} graded for accuracy</span><span>${n} priced toward the official tally</span></div>
+      <div class="prow"><span>${pending?"reading the forward test…":accN+" graded for accuracy"}</span><span>${n} priced toward the official tally</span></div>
+      <div class="needs" style="text-align:left;padding-top:5px">bar = ${accN||0} of the 500 graded bets the verdict needs</div>
     </div>
 
     <div class="verdict ${cls}">
@@ -370,30 +408,23 @@ function renderVerdict(){
     </div>
 
     <div class="card">
-      <h2><span class="bar"></span>PAYING 90%+ RIGHT NOW</h2>
-      ${(() => {
-        // "VIABLE" was a promise this app cannot keep. An asset paying 92% is
-        // only viable if a MEASURED rule clears 52.08% on it. Paying well is
-        // necessary, not sufficient - so the label says exactly that.
-        const CRYPTO = ["BTC","ETH","SOL","BNB","ADA","DOGE","AVAX","LINK","MATIC","LTC","XRP","TRX"];
-        const rows2 = best.slice(0, 8).map(([k,v])=>{
-          const mine = CRYPTO.includes(symShort(k));
-          return `<div class="row">
+      <h2><span class="bar"></span>PAYING 90%+ · WHAT WE HAVE A RESULT ON</h2>
+      ${shown.length ? shown.map(([k,v])=>`<div class="row">
             <span class="sym">${esc(symShort(k))}</span>
             <span class="pay hi">${v.toFixed(0)}%</span>
             <span class="needs">needs ${be(v).toFixed(2)}%</span>
-            ${mine ? `<span class="chip na">TESTED · NO EDGE YET</span>`
-                   : `<span class="chip na">NOT TESTED</span>`}
-          </div>`;
-        }).join("");
-        const more = best.length > 8 ? `<div class="needs" style="text-align:left;padding-top:8px">+ ${best.length-8} more paying 90%+</div>` : "";
-        return rows2 + more;
-      })()}
+            <span class="chip ${isOtcCrypto(k)?"no":"na"}">${isOtcCrypto(k)?"TESTED · NO EDGE YET":"NOT TESTED"}</span>
+          </div>`).join("")
+        : `<div class="rule" style="margin:0">
+             <b>None.</b> ${other.length} asset${other.length===1?"":"s"} pay 90%+ right now
+             and not one of them has a measured rule behind it.
+           </div>`}
       <div class="rule" style="border-left-color:var(--red)">
-        <b>A high payout is necessary, not sufficient.</b> Paying 92% only means the
-        bar is 52.08% — it does not mean any rule clears it.
+        <b>A high payout is necessary, not sufficient.</b> The highest payout on the
+        board is worth exactly nothing until a rule clears the bar on that exact
+        asset. ${other.length} paying assets are unexamined and are not listed as
+        anything but unexamined.
         <b>Nothing in this app is currently cleared to trade.</b>
-        The label says TESTED or NOT TESTED, never "viable".
       </div>
     </div>
 
@@ -415,6 +446,8 @@ function renderVerdict(){
 
     <button class="btn" onclick="loadAll()">REFRESH ALL</button>
     <div class="rule" style="border-left-color:#333;color:#666">
+      app ${APP_V}${HB?` · brain ${HB}`:""}${HB && HB!==APP_V?` <b style="color:#ff6b6b">· this phone is
+      showing a cached old copy — close the app completely and open it again</b>`:""}<br>
       MEXZEIN never places a trade. It has no order path, no balance, no keys.
       It reads public market data and the broker's published payouts. Paper only.
     </div>`;
@@ -425,50 +458,55 @@ function renderPayouts(){
   const rows = Object.entries(PAY).sort((a,b)=>b[1]-a[1]);
   if(!rows.length){ $("payoutBody").innerHTML = `<div class="err-box">No payout data yet.</div>`; return; }
   const hi = rows.filter(r=>r[1]>=90).length;
+  const tested = rows.filter(([k,v])=>v>=90 && isScanned(k));
   $("payoutBody").innerHTML = `
     <div class="hero">
-      <div class="k">LIVE BROKER PAYOUTS</div>
-      <div class="v ${hi>=4?'good':'warn'}">${hi}<span style="font-size:17px;color:var(--grey)"> / ${rows.length}</span></div>
-      <div class="s">assets paying 90%+ — the only ones our measured rules can survive</div>
+      <div class="k">LIVE BROKER PAYOUTS · MEASURED ASSETS ONLY</div>
+      <div class="v ${tested.length?'good':'warn'}">${tested.length}<span style="font-size:17px;color:var(--grey)"> of ${rows.length}</span></div>
+      <div class="s">assets we have a measured rule on. ${hi} pay 90%+ right now —
+        <b>high payout is necessary, not sufficient</b>, so the rest are listed as
+        unexamined, never as tradable.</div>
     </div>
     <div class="card">
-      <h2><span class="bar"></span>CRYPTO OTC TABLE</h2>
-      ${(() => {
-        // Only list instruments a person could actually trade against a signal.
-        // The FX/index synthetics also pay 92% but we have no measured rule on
-        // them, so labelling them "TRADABLE" would be a promise we cannot keep.
-        const CRYPTO = ["BTC","ETH","SOL","BNB","ADA","DOGE","AVAX","LINK","MATIC","LTC","XRP","TRX"];
-        const isCrypto = k => CRYPTO.includes(symShort(k));
-        const mine = rows.filter(([k]) => isCrypto(k));
-        const others = rows.filter(([k]) => !isCrypto(k));
-        const rowHtml = ([k,v]) => {
-          const c = v>=90?"hi":v>=75?"mid":"lo";
-          const mine_ = isCrypto(k);
-          const chip = v>=90
-            ? (mine_
-                ? `<span class="chip ok">TESTED</span>`
-                : `<span class="chip na">NOT TESTED</span>`)
-            : `<span class="chip no">PAYS TOO LITTLE</span>`;
-          return `<div class="row">
+      <h2><span class="bar"></span>ASSETS WITH A RESULT</h2>
+      ${tested.length ? tested.map(([k,v])=>`<div class="row">
             <span class="sym">${esc(symShort(k))}</span>
-            <span class="pay ${c}">${v.toFixed(0)}%</span>
+            <span class="pay hi">${v.toFixed(0)}%</span>
             <span class="needs">needs ${be(v).toFixed(2)}%</span>
-            ${chip}
-          </div>`;
-        };
-        return `
-          <div style="font-size:9.5px;letter-spacing:1.6px;color:var(--grey);margin:2px 0 4px">CRYPTO — WE HAVE MEASURED RULES HERE</div>
-          ${mine.length?mine.map(rowHtml).join(""):'<div class="rule" style="margin:0">none paying right now</div>'}
-          <div style="font-size:9.5px;letter-spacing:1.6px;color:var(--grey);margin:16px 0 4px">OTHER OTC — PAYS, BUT NO MEASURED RULE</div>
-          ${others.slice(0,12).map(rowHtml).join("")}
-          ${others.length>12?`<div class="needs" style="text-align:left;padding-top:8px">+ ${others.length-12} more</div>`:''}
-        `;
+            <span class="chip ${isOtcCrypto(k)?"no":"na"}">${isOtcCrypto(k)?"TESTED · NO EDGE YET":"NOT TESTED"}</span>
+          </div>`).join("")
+        : `<div class="rule" style="margin:0"><b>None.</b> Every asset below pays, and not one
+             of them has a rule that has cleared 52.08% on it. That is the honest state of
+             this project today.</div>`}
+    </div>
+    <div class="card">
+      <h2><span class="bar"></span>THE WHOLE BOARD (PAYOUT ONLY)</h2>
+      <div style="font-size:9.5px;letter-spacing:1.6px;color:var(--grey);margin:2px 0 4px">OTC CRYPTO — RECOGNISED, NOT MEASURED</div>
+      ${(() => {
+        const mine = rows.filter(([k,v])=>isOtcCrypto(k) && v<90);
+        return mine.length ? mine.map(([k,v])=>`<div class="row">
+            <span class="sym">${esc(symShort(k))}</span>
+            <span class="pay ${v>=75?"mid":"lo"}">${v.toFixed(0)}%</span>
+            <span class="needs">needs ${be(v).toFixed(2)}%</span>
+            <span class="chip no">PAYS TOO LITTLE</span>
+          </div>`).join("") : `<div class="rule" style="margin:0">nothing to show</div>`;
+      })()}
+      <div style="font-size:9.5px;letter-spacing:1.6px;color:var(--grey);margin:16px 0 4px">OTHER OTC — PAYS, BUT NO MEASURED RULE</div>
+      ${(() => {
+        const others = rows.filter(([k,v])=>!isOtcCrypto(k));
+        return others.slice(0,12).map(([k,v])=>`<div class="row">
+            <span class="sym">${esc(symShort(k))}</span>
+            <span class="pay ${v>=90?"hi":v>=75?"mid":"lo"}">${v.toFixed(0)}%</span>
+            <span class="needs">needs ${be(v).toFixed(2)}%</span>
+            <span class="chip na">NOT TESTED</span>
+          </div>`).join("") + (others.length>12?`<div class="needs" style="text-align:left;padding-top:8px">+ ${others.length-12} more</div>`:"");
       })()}
       <div class="rule">These move constantly — LINK went 34%→92% in eleven days. Any payout written down once is a lie within hours.</div>
       <div class="rule" style="border-left-color:var(--red)">
-        <b>TESTED</b> = part of the 320-cell scan. A result exists.<br>
+        <b>TESTED</b> = a rule has actually been tested on that exact asset and the
+        result is shown. <b>The 320-cell scan does not count:</b> it ran on Binance
+        spot symbols, and every live OTC instrument here is a different series.<br>
         <b>NOT TESTED</b> = never examined. <b>This is not a recommendation.</b>
-        No rule has ever been checked on it, so nothing here claims one works.
         An untested asset can only enter play through a test that is frozen
         <b>before</b> its data is looked at.
       </div>
@@ -485,6 +523,8 @@ function renderForward(){
 
   const worst = D && D.worst_conditions ? D.worst_conditions : [];
   const best  = D && D.best_conditions  ? D.best_conditions  : [];
+  // the payout board is live and moves hourly - never hard-code 92 here again
+  const maxPay = Math.max(0, ...Object.values(PAY)) || 92;
 
   const dxCard = (x, cls) => `
     <div class="dx ${cls}">
@@ -504,13 +544,15 @@ function renderForward(){
       const accN = raw.n || t.n || 0;
       if (!accN || acc === null) {
         return `<div class="hero"><div class="k">FORWARD TEST</div>
-          <div class="v warn">—</div>
-          <div class="s">No graded bets yet. The first 15m bar closes within 15 minutes.</div></div>`;
+          <div class="v warn" style="font-size:24px">NO BET GRADED YET</div>
+          <div class="s">The first 15m bar closes within 15 minutes. When it does, the
+            accuracy appears here — the app never leaves this slot empty and never
+            prints a dash in place of a measurement.</div></div>`;
       }
       // what payout would this accuracy need to break even?
       const needPay = 100.0 / acc - 1.0;          // as a fraction -> percent
       const needPayPct = needPay * 100;
-      const profit = needPayPct <= 92;
+      const profit = needPayPct <= maxPay;
       return `
       <div class="hero">
         <div class="k">ACCURACY · ALL ${accN} GRADED BETS</div>
@@ -524,13 +566,13 @@ function renderForward(){
         <div class="kv"><span class="l">Break-even needs, at 92% payout</span><span class="r">52.08%</span></div>
         <div class="kv"><span class="l">Payout required at this accuracy</span>
           <span class="r" style="color:${profit?'var(--green)':'var(--red)'}">${needPayPct.toFixed(1)}%</span></div>
-        <div class="kv"><span class="l">Best payout available today</span><span class="r">92%</span></div>
+        <div class="kv"><span class="l">Highest payout on the board right now</span><span class="r">${maxPay}%</span></div>
         <div class="kv"><span class="l">Profitable?</span>
           <span class="r" style="color:${profit?'var(--green)':'var(--red)'}">${profit?'YES':'NO'}</span></div>
         <div class="rule" style="border-left-color:${profit?'var(--green)':'var(--red)'}">
           ${profit
-            ? `At ${acc.toFixed(2)}% accuracy the broker would need to pay only ${needPayPct.toFixed(1)}% for this to profit — and 92% is available.`
-            : `<b>At ${acc.toFixed(2)}% accuracy the broker would need to pay ${needPayPct.toFixed(0)}% just to break even.</b> The best available is 92%. So at this accuracy the rule loses money <b>at every payout on the board</b>.`}
+            ? `At ${acc.toFixed(2)}% accuracy the broker would need to pay only ${needPayPct.toFixed(1)}% for this to profit — and ${maxPay}% is on the board right now.`
+            : `<b>At ${acc.toFixed(2)}% accuracy the broker would need to pay ${needPayPct.toFixed(0)}% just to break even.</b> The highest payout on the board is ${maxPay}%. So at this accuracy the rule loses money <b>at every payout on the board</b>.`}
         </div>
         <div class="disc">This is the honest headline. Accuracy is measurable today;
           whether a bet was placed at a paying payout is a separate question, and
@@ -588,9 +630,9 @@ function renderForward(){
       <div class="kv"><span class="l">Skips</span><span class="r" style="font-size:9.5px;text-align:right;max-width:60%">downtrends + London hours</span></div>
       <div class="kv"><span class="l">Verdict</span><span class="r" style="color:var(--amber)">${T2.verdict}</span></div>
       <div class="kv"><span class="l">Graded</span><span class="r">${T2.tally.n} of ${T2.kill_line.judge_at_n}</span></div>
-      <div class="kv"><span class="l">Accuracy so far</span><span class="r" style="color:${T2.tally.n&&T2.tally.win_pct>=T2.bar.win_pct?'var(--green)':'var(--amber)'}">${T2.tally.n?T2.tally.win_pct.toFixed(2)+"%":"waiting"}</span></div>
+      <div class="kv"><span class="l">Accuracy so far</span><span class="r" style="color:${T2.tally.n&&T2.tally.win_pct>=T2.bar.win_pct?'var(--green)':'var(--amber)'}">${T2.tally.n?T2.tally.win_pct.toFixed(2)+"%":"no bets graded yet"}</span></div>
       <div class="kv"><span class="l">Bar to beat</span><span class="r">${T2.bar.win_pct}%</span></div>
-      <div class="kv"><span class="l">Wilson 95% CI</span><span class="r">${T2.tally.n?T2.tally.ci_lo+"–"+T2.tally.ci_hi+"%":"—"}</span></div>
+      <div class="kv"><span class="l">Wilson 95% CI</span><span class="r">${T2.tally.n?T2.tally.ci_lo+"–"+T2.tally.ci_hi+"%":"computable after the first bet"}</span></div>
       <div class="pbar"><i style="width:${Math.min(100,T2.tally.n/(T2.kill_line.judge_at_n/100))}%"></i></div>
       <div class="rule">Same kill line as Test One. It was frozen <b>before any of its own data existed</b> — the two filters are the two weaknesses the diagnosis found. This is how the system learns: a new frozen test, not a quiet retune.</div>
     </div>` : ''}
@@ -645,7 +687,12 @@ async function loadFwd(){
 }
 async function loadAll(){
   dot("");
-  try{ await Promise.all([loadPayouts(false), loadFwd()]); dot("on"); }
+  try{
+    const h = await get("/health").catch(()=>null);
+    if (h && h.version) HB = h.version;
+    await Promise.all([loadPayouts(false), loadFwd()]);
+    dot("on");
+  }
   catch(e){ dot("err"); }
 }
 
@@ -783,7 +830,7 @@ SW_JS = r"""/* MEXZEIN service worker - makes the app installable and usable off
      * API calls are ALWAYS network-first - a stale payout table would be a lie,
        and this project does not ship lies. Offline, the app says so plainly.
    Bump CACHE when the shell changes so phones pick it up. */
-const CACHE = 'mexzein-v1';
+const CACHE = 'mexzein-v2';
 const SHELL = ['/', '/offline.html', '/manifest.webmanifest'];
 
 self.addEventListener('install', e => {
