@@ -1,8 +1,8 @@
 # 🫀 MEXZEIN — HEARTBEAT
 
-**Last beat:** `2026-11-29T14:01:51Z`  
+**Last beat:** `2026-11-29T14:46:17Z`  
 **First beat:** `2026-11-29T09:21:40Z`  
-**Beats recorded:** 5 · **failures:** 0
+**Beats recorded:** 6 · **failures:** 0
 
 *Rewritten every hour by the heart. The full history lives in
 `heartbeat/LEDGER.csv` and in the git history behind it.*
@@ -16,37 +16,33 @@
 | **Verdict** | **TOO_EARLY** |
 | Pooled win | **0.0%** |
 | Bar at 92.0% payout | 52.08% |
-| Graded bets | **3** of 500 |
-| Wins / Losses | 0 / 3 |
+| Graded bets | **0** of 500 |
+| Wins / Losses | 0 / 0 |
 | Flats (shown, never hidden) | 0 |
-| Wilson 95% CI | 0.0% – 56.15% |
+| Wilson 95% CI | 0.0% – 0.0% |
 | Bootstrap p | None |
 | Frozen at | 2026-11-28T20:45:00+00:00 |
 
-`░░░░░░░░░░░░░░░░░░░░` 3/500
-
-| cell | n | win% | vs bar |
-|---|---|---|---|
-| LTCUSDT 4h REV3 | 3 | 0.00% | -52.08 |
+`░░░░░░░░░░░░░░░░░░░░` 0/500
 
 ---
 
 ## 💰 LIVE PAYOUTS
 
-**19 of 102 crypto OTC assets pay 90%+ right now.**
+**22 of 102 crypto OTC assets pay 90%+ right now.**
 
 | asset | payout | needs to win | tradable |
 |---|---|---|---|
-| LTC | **92%** | 52.08% | ✅ yes |
-| ETH | **81%** | 55.25% | ⚠️ marginal |
-| BTC | **77%** | 56.50% | ❌ no |
-| DOGE | **77%** | 56.50% | ❌ no |
-| AVAX | **74%** | 57.47% | ❌ no |
-| LINK | **68%** | 59.52% | ❌ no |
-| SOL | **67%** | 59.88% | ❌ no |
-| ADA | **50%** | 66.67% | ❌ no |
-| BNB | **39%** | 71.94% | ❌ no |
-| MATIC | **20%** | 83.33% | ❌ no |
+| BTC | **92%** | 52.08% | ✅ yes |
+| AVAX | **86%** | 53.76% | ⚠️ marginal |
+| DOGE | **81%** | 55.25% | ⚠️ marginal |
+| BNB | **65%** | 60.61% | ❌ no |
+| LTC | **57%** | 63.69% | ❌ no |
+| SOL | **56%** | 64.10% | ❌ no |
+| MATIC | **38%** | 72.46% | ❌ no |
+| ETH | **33%** | 75.19% | ❌ no |
+| ADA | **30%** | 76.92% | ❌ no |
+| LINK | **27%** | 78.74% | ❌ no |
 
 *A payout of 92% needs 52.08% accuracy just to break even.*
 
@@ -56,7 +52,8 @@
 
 | utc | status | fwd n | win% | 90%+ |
 |---|---|---|---|---|
-| 2026-11-29T14:01:51Z | OK | 3 | — | 19 |
+| 2026-11-29T14:46:17Z | OK | — | — | 22 |
+| 2026-11-29T14:01:51Z | OK | 3 | 0.0 | 19 |
 | 2026-11-29T12:55:19Z | OK | 126 | 43.65 | 25 |
 | 2026-11-29T11:47:46Z | OK | 176 | 43.18 | 22 |
 | 2026-11-29T10:50:56Z | OK | 164 | 44.51 | 20 |
