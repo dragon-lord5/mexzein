@@ -2,6 +2,10 @@
 """
 MEXZEIN AI - ONE FILE. INSTALLABLE WEB APP (PWA).
 
+v1.3: adds the WHY tab - every graded bet tagged with the conditions it was
+made in, win% split by condition, FDR-corrected. The app can now say WHERE it
+fails, not just THAT it fails. Also surfaces Test Two, the filtered variant.
+
 v1.2 FAULT FIX: v1.1 read the manifest, the service worker and the offline page
 from separate files on disk. Those files were never uploaded, so all three
 404'd in production and the app was NOT actually installable, even though
@@ -31,7 +35,7 @@ BRIDGE_URL = os.getenv("BRIDGE_URL", "https://tradeclaw-pocket-bridge.onrender.c
 BRIDGE_SECRET = os.getenv("BRIDGE_SECRET", "")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-app = FastAPI(title="Mexzein", version="1.2")
+app = FastAPI(title="Mexzein", version="1.3")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 INDEX = """<!DOCTYPE html>
@@ -153,6 +157,22 @@ nav{position:fixed;bottom:0;left:0;right:0;z-index:50;background:rgba(5,5,5,.97)
   padding:12px;font-size:11px;color:#ff8a8a;line-height:1.6;margin-top:11px}
 .load{text-align:center;padding:34px 0;color:var(--grey2);font-size:11px;letter-spacing:2px}
 
+/* ---------- diagnosis ---------- */
+.dx{margin-top:9px;padding:11px 12px;border-radius:10px;border-left:3px solid var(--line2);
+  background:#0a0606;font-size:11px;line-height:1.6}
+.dx.bad{border-left-color:var(--red);background:rgba(216,0,0,.07)}
+.dx.good{border-left-color:var(--green);background:rgba(25,195,125,.06)}
+.dx .who{font-weight:800;font-size:11.5px;letter-spacing:.3px;margin-bottom:3px}
+.dx.bad .who{color:#ff6b6b} .dx.good .who{color:var(--green)}
+.dx .num{font-size:10px;color:var(--grey);margin-top:4px}
+.tagbox{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.tag{font-size:8.5px;font-weight:800;letter-spacing:.7px;padding:4px 8px;border-radius:6px;
+  background:#150a0a;border:1px solid var(--line2);color:var(--grey)}
+.tag.red{border-color:rgba(216,0,0,.4);color:#ff6b6b}
+.tag.green{border-color:rgba(25,195,125,.4);color:var(--green)}
+.disc{font-size:9.5px;color:#6a6a6a;line-height:1.6;margin-top:12px;padding-top:10px;
+  border-top:1px solid #140808}
+
 /* ---------- install banner ---------- */
 #installBar{display:none;position:fixed;left:12px;right:12px;bottom:78px;z-index:60;
   background:linear-gradient(135deg,#200000,#0d0000);border:1px solid var(--red-dim);
@@ -259,7 +279,7 @@ nav{position:fixed;bottom:0;left:0;right:0;z-index:50;background:rgba(5,5,5,.97)
   <div class="tabs">
     <button class="tab on" data-p="verdict"><span class="ic">🦁</span>VERDICT</button>
     <button class="tab" data-p="payouts"><span class="ic">💰</span>PAYOUTS</button>
-    <button class="tab" data-p="forward"><span class="ic">🔬</span>FORWARD</button>
+    <button class="tab" data-p="forward"><span class="ic">🔬</span>WHY</button>
     <button class="tab" data-p="laws"><span class="ic">⚖️</span>LAWS</button>
   </div>
 </nav>
@@ -272,7 +292,7 @@ const H = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 
-let PAY = {}, FWD = null;
+let PAY = {}, FWD = null, DXDATA = null, T2 = null;
 
 function dot(state){ const d=$("dot"); d.className="dot "+state;
   $("livetxt").textContent = state==="on"?"LIVE":state==="err"?"OFFLINE":"CONNECTING"; }
@@ -332,6 +352,22 @@ function renderVerdict(){
       <div class="rule">A payout of 92% means you need 52.08% accuracy to break even. Below 85%, our best measured rules cannot survive.</div>
     </div>
 
+    ${DXDATA && DXDATA.worst_conditions && DXDATA.worst_conditions.length ? `
+    <div class="card">
+      <h2><span class="bar"></span>WHY · IN ONE LINE</h2>
+      <div class="dx bad">
+        <div class="who">WEAKEST CONDITION</div>
+        <div>${esc(DXDATA.worst_conditions[0].bucket)} — ${DXDATA.worst_conditions[0].win_pct.toFixed(1)}%
+          over ${DXDATA.worst_conditions[0].n} bets (p=${DXDATA.worst_conditions[0].p.toFixed(4)})</div>
+      </div>
+      <div class="tagbox">
+        <span class="tag red">examined ${DXDATA.splits_examined}</span>
+        <span class="tag">expected false positives ${DXDATA.expected_false_positives}</span>
+        <span class="tag ${DXDATA.survivors.length?'green':''}">survive FDR ${DXDATA.survivors.length}</span>
+      </div>
+      <div class="disc">A condition that merely looks bad is not a cause. It has to survive correction for how many things we looked at — otherwise it is just the luckiest coincidence in the pile.</div>
+    </div>` : ''}
+
     <button class="btn" onclick="loadAll()">REFRESH ALL</button>
     <div class="rule" style="border-left-color:#333;color:#666">
       MEXZEIN never places a trade. It has no order path, no balance, no keys.
@@ -373,36 +409,78 @@ function renderForward(){
   if(!FWD){ $("fwdBody").innerHTML=`<div class="err-box">Forward test unreachable.</div>`; return; }
   const t = FWD.tally;
   const cells = Object.entries(FWD.by_cell||{});
+  const D = DXDATA;
+
+  const worst = D && D.worst_conditions ? D.worst_conditions : [];
+  const best  = D && D.best_conditions  ? D.best_conditions  : [];
+
+  const dxCard = (x, cls) => `
+    <div class="dx ${cls}">
+      <div class="who">${esc(x.bucket)}</div>
+      <div>${x.win_pct.toFixed(2)}% over <b>${x.n}</b> bets —
+        <b>${x.delta_pp>0?'+':''}${x.delta_pp.toFixed(1)}pp</b> vs the rest
+        (${x.rest_win_pct.toFixed(1)}%)</div>
+      <div class="num">p = ${x.p.toFixed(4)}${x.fdr_significant?' · survives FDR':''}</div>
+    </div>`;
+
   $("fwdBody").innerHTML = `
+    <div class="hero">
+      <div class="k">FORWARD TEST · WHY IT IS WINNING OR LOSING</div>
+      <div class="v ${t.n&&t.win_pct>=FWD.bar.win_pct?'good':'warn'}">${t.n?t.win_pct.toFixed(2)+"%":"—"}</div>
+      <div class="s">${t.n} graded · bar is ${FWD.bar.win_pct}% · gap ${t.vs_bar_pp>0?'+':''}${t.vs_bar_pp}pp</div>
+      <div class="pbar"><i style="width:${Math.min(100,t.n/5)}%"></i></div>
+      <div class="prow"><span>${t.n} graded</span><span>${t.need_n} to go</span></div>
+    </div>
+
+    ${D ? `
     <div class="card">
-      <h2><span class="bar"></span>THE PRE-REGISTERED TEST</h2>
-      <div class="kv"><span class="l">Frozen at</span><span class="r">${FWD.frozen_at.replace("T"," ").replace("+00:00","Z")}</span></div>
-      <div class="kv"><span class="l">Bar</span><span class="r">${FWD.bar.win_pct}% at ${FWD.bar.payout_pct}% payout</span></div>
-      <div class="kv"><span class="l">Graded bets</span><span class="r">${t.n}</span></div>
-      <div class="kv"><span class="l">Wins / Losses</span><span class="r">${t.wins} / ${t.losses}</span></div>
-      <div class="kv"><span class="l">Flats (shown, not hidden)</span><span class="r">${t.flats}</span></div>
-      <div class="kv"><span class="l">Pooled win%</span><span class="r">${t.n?t.win_pct+"%":"—"}</span></div>
-      <div class="kv"><span class="l">Wilson 95% CI</span><span class="r">${t.n?t.ci_lo+"–"+t.ci_hi+"%":"—"}</span></div>
-      <div class="kv"><span class="l">Bootstrap p</span><span class="r">${t.boot_p===null?"—":t.boot_p.toFixed(3)}</span></div>
-      <div class="kv"><span class="l">Verdict</span><span class="r" style="color:${FWD.verdict==="LIVES"?"var(--green)":FWD.verdict==="DIES"?"var(--red)":"var(--amber)"}">${FWD.verdict}</span></div>
+      <h2><span class="bar"></span>WHAT IS KILLING IT</h2>
+      ${worst.length ? worst.map(x=>dxCard(x,'bad')).join('') : '<div class="dx">Not enough bets to split yet.</div>'}
     </div>
 
     <div class="card">
-      <h2><span class="bar"></span>SIX FROZEN CELLS</h2>
+      <h2><span class="bar"></span>WHERE IT STILL WORKS</h2>
+      ${best.length ? best.map(x=>dxCard(x,'good')).join('') : '<div class="dx">Not enough bets to split yet.</div>'}
+    </div>
+
+    <div class="card">
+      <h2><span class="bar"></span>HOW MUCH OF THIS IS LUCK?</h2>
+      <div class="kv"><span class="l">Conditions examined</span><span class="r">${D.splits_examined}</span></div>
+      <div class="kv"><span class="l">Statistically tested</span><span class="r">${D.splits_tested}</span></div>
+      <div class="kv"><span class="l">False positives expected by chance</span><span class="r">${D.expected_false_positives}</span></div>
+      <div class="kv"><span class="l">Survive FDR correction</span><span class="r" style="color:${D.survivors.length?'var(--green)':'var(--amber)'}">${D.survivors.length}</span></div>
+      <div class="rule">${esc(D.headline)}</div>
+      <div class="disc">${esc(D.verdict)}</div>
+    </div>` : `<div class="err-box">Diagnosis engine unreachable — the forward number above is still real, it just has no explanation attached yet.</div>`}
+
+    ${T2 ? `
+    <div class="card">
+      <h2><span class="bar"></span>TEST TWO · THE FILTERED VARIANT</h2>
+      <div class="kv"><span class="l">Frozen at</span><span class="r">${T2.frozen_at.replace("T"," ").replace("+00:00","Z")}</span></div>
+      <div class="kv"><span class="l">Skips</span><span class="r" style="font-size:9.5px;text-align:right;max-width:60%">downtrends + London hours</span></div>
+      <div class="kv"><span class="l">Verdict</span><span class="r" style="color:var(--amber)">${T2.verdict}</span></div>
+      <div class="kv"><span class="l">Graded</span><span class="r">${T2.tally.n} of ${T2.kill_line.judge_at_n}</span></div>
+      <div class="kv"><span class="l">Win%</span><span class="r">${T2.tally.n?T2.tally.win_pct+"%":"—"}</span></div>
+      <div class="pbar"><i style="width:${Math.min(100,T2.tally.n/(T2.kill_line.judge_at_n/100))}%"></i></div>
+      <div class="rule">Same kill line as Test One. It was frozen <b>before any of its own data existed</b> — the two filters are the two weaknesses the diagnosis found. This is how the system learns: a new frozen test, not a quiet retune.</div>
+    </div>` : ''}
+
+    <div class="card">
+      <h2><span class="bar"></span>THE SIX FROZEN CELLS</h2>
       ${cells.length ? cells.map(([k,v])=>`
         <div class="row">
           <span class="sym" style="width:auto;flex:1">${esc(k)}</span>
           <span class="needs">n=${v.n}</span>
           <span class="chip ${v.win_pct>=FWD.bar.win_pct?"ok":"no"}">${v.win_pct.toFixed(2)}%</span>
-        </div>`).join("")
-      : `<div class="rule" style="margin:0">No cell has a graded bet yet. The first 15m bars closed after 20:45Z — check back shortly.</div>`}
+        </div>`).join('')
+      : `<div class="rule" style="margin:0">No cell has a graded bet yet.</div>`}
     </div>
 
     <div class="card">
       <h2><span class="bar"></span>THE KILL LINE</h2>
       <div class="rule" style="margin-top:0"><b>LIVES IF:</b> ${esc(FWD.kill_line.lives_if)}</div>
       <div class="rule"><b>DIES IF:</b> ${esc(FWD.kill_line.dies_if)}</div>
-      <div class="rule" style="border-left-color:#444"><b>No rescue clause.</b> No subgroup may overturn the primary verdict. The bar was frozen before the first forward bar existed and cannot move.</div>
+      <div class="rule" style="border-left-color:#444"><b>No rescue clause.</b> No subgroup may overturn the primary verdict. A condition found by the diagnosis must be pre-registered and proven on NEW data before it may influence a trade.</div>
     </div>`;
 }
 
@@ -420,8 +498,20 @@ async function loadPayouts(force){
   }catch(e){ $("payoutBody").innerHTML = `<div class="err-box">Payout harvest failed: ${esc(e.message)}</div>`; }
 }
 async function loadFwd(){
-  try{ FWD = await get("/api/forward?step=60"); renderForward(); renderVerdict(); }
-  catch(e){ $("fwdBody").innerHTML = `<div class="err-box">Forward test unreachable: ${esc(e.message)}</div>`; }
+  // three read-only calls: the score, WHY, and the filtered variant
+  const [f, d, t2] = await Promise.allSettled([
+    get("/api/forward?step=60"),
+    get("/api/explain?step=60"),
+    get("/api/test2?step=120")
+  ]);
+  if (f.status === "fulfilled") FWD = f.value;
+  if (d.status === "fulfilled") DXDATA = d.value;
+  if (t2.status === "fulfilled") T2 = t2.value;
+  if (f.status === "rejected" && d.status === "rejected") {
+    $("fwdBody").innerHTML = `<div class="err-box">Forward test unreachable: ${esc(f.reason.message)}</div>`;
+    return;
+  }
+  renderForward(); renderVerdict();
 }
 async function loadAll(){
   dot("");
@@ -648,7 +738,7 @@ def _png(b64):
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "app": "mexzein", "version": "1.2", "pwa": True,
+    return {"ok": True, "app": "mexzein", "version": "1.3", "pwa": True,
             "orders": "none - this app has no order path", "bridge": BRIDGE_URL}
 
 
@@ -709,6 +799,28 @@ async def api_payouts(refresh: int = 0):
     try:
         async with httpx.AsyncClient(timeout=90) as c:
             r = await c.get(url, headers=_hdr())
+            return JSONResponse(r.json(), status_code=r.status_code)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
+
+
+@app.get("/api/explain")
+async def api_explain(step: int = 60):
+    """WHY is the forward test winning or losing? Read-only diagnosis."""
+    try:
+        async with httpx.AsyncClient(timeout=150) as c:
+            r = await c.get(BRIDGE_URL + "/fwd/explain", params={"step": step}, headers=_hdr())
+            return JSONResponse(r.json(), status_code=r.status_code)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
+
+
+@app.get("/api/test2")
+async def api_test2(step: int = 120):
+    """The second pre-registered test: REV2 skipping downtrends + London hours."""
+    try:
+        async with httpx.AsyncClient(timeout=150) as c:
+            r = await c.get(BRIDGE_URL + "/fwd/test2", params={"step": step}, headers=_hdr())
             return JSONResponse(r.json(), status_code=r.status_code)
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
