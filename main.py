@@ -2,6 +2,11 @@
 """
 MEXZEIN AI - ONE FILE. INSTALLABLE WEB APP (PWA).
 
+v1.4: honest WAITING-FOR-PRICING state. When no bet has a recorded payout the
+screen now says so in plain words and shows the full tally breakdown instead of
+a bare 0.00%%. The unpriced count and a clearly-labelled reference figure are
+both visible. Nothing is hidden and nothing is guessed.
+
 v1.3: adds the WHY tab - every graded bet tagged with the conditions it was
 made in, win% split by condition, FDR-corrected. The app can now say WHERE it
 fails, not just THAT it fails. Also surfaces Test Two, the filtered variant.
@@ -35,7 +40,7 @@ BRIDGE_URL = os.getenv("BRIDGE_URL", "https://tradeclaw-pocket-bridge.onrender.c
 BRIDGE_SECRET = os.getenv("BRIDGE_SECRET", "")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-app = FastAPI(title="Mexzein", version="1.3")
+app = FastAPI(title="Mexzein", version="1.4")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 INDEX = """<!DOCTYPE html>
@@ -327,7 +332,7 @@ function renderVerdict(){
     <div class="hero">
       <div class="k">FORWARD TEST · POOLED WIN RATE</div>
       <div class="v ${v==='LIVES'?'good':v==='TOO_EARLY'?'warn':''}">${score}</div>
-      <div class="s">${n} of 500 bets needed · bar is ${FWD?FWD.bar.win_pct:"52.08"}% at ${FWD?FWD.bar.payout_pct:92}% payout</div>
+      <div class="s">${n} of 500 <b>priced</b> bets · bar is ${FWD?FWD.bar.win_pct:"52.08"}% at ${FWD?FWD.bar.payout_pct:92}% payout${(FWD&&FWD.tally&&FWD.tally.unpriced)?"<br>"+FWD.tally.unpriced+" bets graded but unpriced":""}</div>
       <div class="pbar"><i style="width:${pct}%"></i></div>
       <div class="prow"><span>${n} graded</span><span>${need} to go</span></div>
     </div>
@@ -424,13 +429,50 @@ function renderForward(){
     </div>`;
 
   $("fwdBody").innerHTML = `
-    <div class="hero">
-      <div class="k">FORWARD TEST · WHY IT IS WINNING OR LOSING</div>
-      <div class="v ${t.n&&t.win_pct>=FWD.bar.win_pct?'good':'warn'}">${t.n?t.win_pct.toFixed(2)+"%":"—"}</div>
-      <div class="s">${t.n} graded · bar is ${FWD.bar.win_pct}% · gap ${t.vs_bar_pp>0?'+':''}${t.vs_bar_pp}pp</div>
-      <div class="pbar"><i style="width:${Math.min(100,t.n/5)}%"></i></div>
-      <div class="prow"><span>${t.n} graded</span><span>${t.need_n} to go</span></div>
-    </div>
+    ${(() => {
+      const unpriced = t.unpriced || 0;
+      const waiting = t.n === 0 && (t.graded > 0 || unpriced > 0);
+      if (waiting) {
+        return `
+        <div class="hero">
+          <div class="k">FORWARD TEST · WAITING ON PRICED BETS</div>
+          <div class="v warn">${unpriced || t.graded}</div>
+          <div class="s"><b>bets graded, none priced yet.</b><br>
+            The bar is ${FWD.bar.win_pct}% at ${FWD.bar.payout_pct}% payout.
+            A bet only enters the official tally once we recorded the payout
+            <b>at the moment it was placed</b>.</div>
+          <div class="rule" style="margin-top:12px;border-left-color:var(--amber)">
+            <b>Why zero?</b> Payout recording started only at v7.5. Every bet placed
+            before that has no recorded payout, and this app will not invent one.
+            <b>We do not guess a payout.</b> The official count restarts one priced
+            bet at a time.
+          </div>
+        </div>`;
+      }
+      return `
+      <div class="hero">
+        <div class="k">FORWARD TEST · POOLED WIN RATE</div>
+        <div class="v ${t.n&&t.win_pct>=FWD.bar.win_pct?'good':'warn'}">${t.n?t.win_pct.toFixed(2)+"%":"—"}</div>
+        <div class="s">${t.n} priced bets · bar is ${FWD.bar.win_pct}% · gap ${t.vs_bar_pp>0?'+':''}${t.vs_bar_pp}pp</div>
+        <div class="pbar"><i style="width:${Math.min(100,t.n/5)}%"></i></div>
+        <div class="prow"><span>${t.n} priced</span><span>${t.need_n} to go</span></div>
+      </div>`;
+    })()}
+
+    ${FWD.tally && FWD.raw_reference ? `
+    <div class="card">
+      <h2><span class="bar"></span>TALLY BREAKDOWN · NOTHING HIDDEN</h2>
+      <div class="kv"><span class="l">Bets graded</span><span class="r">${FWD.tally.graded}</span></div>
+      <div class="kv"><span class="l">Priced &amp; counted (official)</span><span class="r" style="color:var(--green)">${FWD.tally.counted}</span></div>
+      <div class="kv"><span class="l">Payout below 90% floor</span><span class="r" style="color:var(--amber)">${FWD.tally.below_floor||0}</span></div>
+      <div class="kv"><span class="l">No recorded payout (unpriced)</span><span class="r" style="color:var(--amber)">${FWD.tally.unpriced||0}</span></div>
+      <div class="rule" style="border-left-color:#555">
+        <b>REFERENCE ONLY — not the official number:</b><br>
+        every graded bet, payout filter ignored: <b>${FWD.raw_reference.win_pct}%</b>
+        over ${FWD.raw_reference.n} bets.
+        <br><span style="color:#777">${esc(FWD.raw_reference.why_it_is_not_official)}</span>
+      </div>
+    </div>` : ''}
 
     ${D ? `
     <div class="card">
@@ -470,10 +512,10 @@ function renderForward(){
       ${cells.length ? cells.map(([k,v])=>`
         <div class="row">
           <span class="sym" style="width:auto;flex:1">${esc(k)}</span>
-          <span class="needs">n=${v.n}</span>
-          <span class="chip ${v.win_pct>=FWD.bar.win_pct?"ok":"no"}">${v.win_pct.toFixed(2)}%</span>
+          <span class="needs">${v.n} priced${v.flats?" · "+v.flats+" flat":""}</span>
+          <span class="chip ${v.n && v.win_pct>=FWD.bar.win_pct?"ok":"no"}">${v.n?v.win_pct.toFixed(2)+"%":"awaiting pricing"}</span>
         </div>`).join('')
-      : `<div class="rule" style="margin:0">No cell has a graded bet yet.</div>`}
+      : `<div class="rule" style="margin:0">No cell has a <b>priced</b> bet yet. The diagnosis cards above are computed on every graded bet and are fully alive.</div>`}
     </div>
 
     <div class="card">
@@ -738,7 +780,7 @@ def _png(b64):
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "app": "mexzein", "version": "1.3", "pwa": True,
+    return {"ok": True, "app": "mexzein", "version": "1.4", "pwa": True,
             "orders": "none - this app has no order path", "bridge": BRIDGE_URL}
 
 
