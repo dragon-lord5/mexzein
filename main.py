@@ -40,7 +40,7 @@ BRIDGE_URL = os.getenv("BRIDGE_URL", "https://tradeclaw-pocket-bridge.onrender.c
 BRIDGE_SECRET = os.getenv("BRIDGE_SECRET", "")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-app = FastAPI(title="Mexzein", version="1.4")
+app = FastAPI(title="Mexzein", version="1.5")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 INDEX = """<!DOCTYPE html>
@@ -393,17 +393,36 @@ function renderPayouts(){
     </div>
     <div class="card">
       <h2><span class="bar"></span>CRYPTO OTC TABLE</h2>
-      ${rows.map(([k,v])=>{
-        const c = v>=90?"hi":v>=75?"mid":"lo";
-        const chip = v>=90?`<span class="chip ok">TRADABLE</span>`
-                          :`<span class="chip no">NO EDGE</span>`;
-        return `<div class="row">
-          <span class="sym">${esc(symShort(k))}</span>
-          <span class="pay ${c}">${v.toFixed(0)}%</span>
-          <span class="needs">needs ${be(v).toFixed(2)}%</span>
-          ${chip}
-        </div>`;
-      }).join("")}
+      ${(() => {
+        // Only list instruments a person could actually trade against a signal.
+        // The FX/index synthetics also pay 92% but we have no measured rule on
+        // them, so labelling them "TRADABLE" would be a promise we cannot keep.
+        const CRYPTO = ["BTC","ETH","SOL","BNB","ADA","DOGE","AVAX","LINK","MATIC","LTC","XRP","TRX"];
+        const isCrypto = k => CRYPTO.includes(symShort(k));
+        const mine = rows.filter(([k]) => isCrypto(k));
+        const others = rows.filter(([k]) => !isCrypto(k));
+        const rowHtml = ([k,v]) => {
+          const c = v>=90?"hi":v>=75?"mid":"lo";
+          const mine_ = isCrypto(k);
+          const chip = v>=90
+            ? (mine_ ? `<span class="chip ok">PAYS, MEASURED</span>`
+                     : `<span class="chip na">PAYS, UNMEASURED</span>`)
+            : `<span class="chip no">NO EDGE</span>`;
+          return `<div class="row">
+            <span class="sym">${esc(symShort(k))}</span>
+            <span class="pay ${c}">${v.toFixed(0)}%</span>
+            <span class="needs">needs ${be(v).toFixed(2)}%</span>
+            ${chip}
+          </div>`;
+        };
+        return `
+          <div style="font-size:9.5px;letter-spacing:1.6px;color:var(--grey);margin:2px 0 4px">CRYPTO — WE HAVE MEASURED RULES HERE</div>
+          ${mine.length?mine.map(rowHtml).join(""):'<div class="rule" style="margin:0">none paying right now</div>'}
+          <div style="font-size:9.5px;letter-spacing:1.6px;color:var(--grey);margin:16px 0 4px">OTHER OTC — PAYS, BUT NO MEASURED RULE</div>
+          ${others.slice(0,12).map(rowHtml).join("")}
+          ${others.length>12?`<div class="needs" style="text-align:left;padding-top:8px">+ ${others.length-12} more</div>`:''}
+        `;
+      })()}
       <div class="rule">These move constantly — LINK went 34%→92% in eleven days. Any payout written down once is a lie within hours.</div>
     </div>
     <button class="btn" onclick="loadPayouts(true)">RE-HARVEST FROM BROKER</button>`;
@@ -430,47 +449,66 @@ function renderForward(){
 
   $("fwdBody").innerHTML = `
     ${(() => {
-      const unpriced = t.unpriced || 0;
-      const waiting = t.n === 0 && (t.graded > 0 || unpriced > 0);
-      if (waiting) {
-        return `
-        <div class="hero">
-          <div class="k">FORWARD TEST · WAITING ON PRICED BETS</div>
-          <div class="v warn">${unpriced || t.graded}</div>
-          <div class="s"><b>bets graded, none priced yet.</b><br>
-            The bar is ${FWD.bar.win_pct}% at ${FWD.bar.payout_pct}% payout.
-            A bet only enters the official tally once we recorded the payout
-            <b>at the moment it was placed</b>.</div>
-          <div class="rule" style="margin-top:12px;border-left-color:var(--amber)">
-            <b>Why zero?</b> Payout recording started only at v7.5. Every bet placed
-            before that has no recorded payout, and this app will not invent one.
-            <b>We do not guess a payout.</b> The official count restarts one priced
-            bet at a time.
-          </div>
-        </div>`;
+      // ACCURACY is always measurable. It needs no payout history.
+      // The payout only decides whether that accuracy is PROFITABLE.
+      const raw = FWD.raw_reference || {};
+      const acc = raw.n ? raw.win_pct : (t.n ? t.win_pct : null);
+      const accN = raw.n || t.n || 0;
+      if (!accN || acc === null) {
+        return `<div class="hero"><div class="k">FORWARD TEST</div>
+          <div class="v warn">—</div>
+          <div class="s">No graded bets yet. The first 15m bar closes within 15 minutes.</div></div>`;
       }
+      // what payout would this accuracy need to break even?
+      const needPay = 100.0 / acc - 1.0;          // as a fraction -> percent
+      const needPayPct = needPay * 100;
+      const profit = needPayPct <= 92;
       return `
       <div class="hero">
-        <div class="k">FORWARD TEST · POOLED WIN RATE</div>
-        <div class="v ${t.n&&t.win_pct>=FWD.bar.win_pct?'good':'warn'}">${t.n?t.win_pct.toFixed(2)+"%":"—"}</div>
-        <div class="s">${t.n} priced bets · bar is ${FWD.bar.win_pct}% · gap ${t.vs_bar_pp>0?'+':''}${t.vs_bar_pp}pp</div>
-        <div class="pbar"><i style="width:${Math.min(100,t.n/5)}%"></i></div>
-        <div class="prow"><span>${t.n} priced</span><span>${t.need_n} to go</span></div>
+        <div class="k">ACCURACY · ALL ${accN} GRADED BETS</div>
+        <div class="v ${acc >= FWD.bar.win_pct ? 'good' : 'warn'}">${acc.toFixed(2)}%</div>
+        <div class="s">The rule's hit rate. This needs <b>no</b> payout history —
+          it is simply how often the call was right.</div>
+      </div>
+      <div class="card">
+        <h2><span class="bar"></span>WHAT THAT ACCURACY IS WORTH</h2>
+        <div class="kv"><span class="l">Accuracy measured</span><span class="r">${acc.toFixed(2)}% over ${accN}</span></div>
+        <div class="kv"><span class="l">Break-even needs, at 92% payout</span><span class="r">52.08%</span></div>
+        <div class="kv"><span class="l">Payout required at this accuracy</span>
+          <span class="r" style="color:${profit?'var(--green)':'var(--red)'}">${needPayPct.toFixed(1)}%</span></div>
+        <div class="kv"><span class="l">Best payout available today</span><span class="r">92%</span></div>
+        <div class="kv"><span class="l">Profitable?</span>
+          <span class="r" style="color:${profit?'var(--green)':'var(--red)'}">${profit?'YES':'NO'}</span></div>
+        <div class="rule" style="border-left-color:${profit?'var(--green)':'var(--red)'}">
+          ${profit
+            ? `At ${acc.toFixed(2)}% accuracy the broker would need to pay only ${needPayPct.toFixed(1)}% for this to profit — and 92% is available.`
+            : `<b>At ${acc.toFixed(2)}% accuracy the broker would need to pay ${needPayPct.toFixed(0)}% just to break even.</b> The best available is 92%. So at this accuracy the rule loses money <b>at every payout on the board</b>.`}
+        </div>
+        <div class="disc">This is the honest headline. Accuracy is measurable today;
+          whether a bet was placed at a paying payout is a separate question, and
+          the official tally below tracks that.</div>
+      </div>
+
+      <div class="card">
+        <h2><span class="bar"></span>OFFICIAL PRICED TALLY</h2>
+        <div class="kv"><span class="l">Priced &amp; counted</span><span class="r">${t.n} of 500</span></div>
+        <div class="kv"><span class="l">Graded but unpriced</span><span class="r" style="color:var(--amber)">${t.unpriced||0}</span></div>
+        <div class="kv"><span class="l">Below the 90% payout floor</span><span class="r" style="color:var(--amber)">${t.below_floor||0}</span></div>
+        <div class="rule" style="border-left-color:#555">
+          A bet enters this tally only once we recorded the payout <b>at the moment
+          it was placed</b>. Payout recording began at v7.5, so earlier bets can
+          never be counted — and we will not invent a payout for them.
+        </div>
       </div>`;
     })()}
 
     ${FWD.tally && FWD.raw_reference ? `
     <div class="card">
-      <h2><span class="bar"></span>TALLY BREAKDOWN · NOTHING HIDDEN</h2>
-      <div class="kv"><span class="l">Bets graded</span><span class="r">${FWD.tally.graded}</span></div>
-      <div class="kv"><span class="l">Priced &amp; counted (official)</span><span class="r" style="color:var(--green)">${FWD.tally.counted}</span></div>
-      <div class="kv"><span class="l">Payout below 90% floor</span><span class="r" style="color:var(--amber)">${FWD.tally.below_floor||0}</span></div>
-      <div class="kv"><span class="l">No recorded payout (unpriced)</span><span class="r" style="color:var(--amber)">${FWD.tally.unpriced||0}</span></div>
-      <div class="rule" style="border-left-color:#555">
-        <b>REFERENCE ONLY — not the official number:</b><br>
-        every graded bet, payout filter ignored: <b>${FWD.raw_reference.win_pct}%</b>
-        over ${FWD.raw_reference.n} bets.
-        <br><span style="color:#777">${esc(FWD.raw_reference.why_it_is_not_official)}</span>
+      <h2><span class="bar"></span>REFERENCE LINE</h2>
+      <div class="rule" style="margin-top:0;border-left-color:#555">
+        Every graded bet, payout filter ignored: <b>${FWD.raw_reference.win_pct}%</b>
+        over ${FWD.raw_reference.n} bets.<br>
+        <span style="color:#777">${esc(FWD.raw_reference.why_it_is_not_official)}</span>
       </div>
     </div>` : ''}
 
@@ -502,7 +540,9 @@ function renderForward(){
       <div class="kv"><span class="l">Skips</span><span class="r" style="font-size:9.5px;text-align:right;max-width:60%">downtrends + London hours</span></div>
       <div class="kv"><span class="l">Verdict</span><span class="r" style="color:var(--amber)">${T2.verdict}</span></div>
       <div class="kv"><span class="l">Graded</span><span class="r">${T2.tally.n} of ${T2.kill_line.judge_at_n}</span></div>
-      <div class="kv"><span class="l">Win%</span><span class="r">${T2.tally.n?T2.tally.win_pct+"%":"—"}</span></div>
+      <div class="kv"><span class="l">Accuracy so far</span><span class="r" style="color:${T2.tally.n&&T2.tally.win_pct>=T2.bar.win_pct?'var(--green)':'var(--amber)'}">${T2.tally.n?T2.tally.win_pct.toFixed(2)+"%":"waiting"}</span></div>
+      <div class="kv"><span class="l">Bar to beat</span><span class="r">${T2.bar.win_pct}%</span></div>
+      <div class="kv"><span class="l">Wilson 95% CI</span><span class="r">${T2.tally.n?T2.tally.ci_lo+"–"+T2.tally.ci_hi+"%":"—"}</span></div>
       <div class="pbar"><i style="width:${Math.min(100,T2.tally.n/(T2.kill_line.judge_at_n/100))}%"></i></div>
       <div class="rule">Same kill line as Test One. It was frozen <b>before any of its own data existed</b> — the two filters are the two weaknesses the diagnosis found. This is how the system learns: a new frozen test, not a quiet retune.</div>
     </div>` : ''}
@@ -780,7 +820,7 @@ def _png(b64):
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "app": "mexzein", "version": "1.4", "pwa": True,
+    return {"ok": True, "app": "mexzein", "version": "1.5", "pwa": True,
             "orders": "none - this app has no order path", "bridge": BRIDGE_URL}
 
 
