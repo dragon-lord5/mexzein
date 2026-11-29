@@ -1,0 +1,74 @@
+name: Mexzein Heartbeat
+
+# ONE BEAT, EVERY HOUR, FOREVER, FOR $0.
+#
+# The app lives on Render's free tier, which has no persistent disk - anything
+# written there dies with the container. So the ledger lives here instead, in
+# git, where every beat is a commit with a timestamp nobody can quietly edit.
+#
+# GitHub Actions gives 2,000 free minutes a month on private repos. One beat is
+# roughly 20 seconds; 24 beats a day for 31 days is 744 runs:
+#     744 x ~0.4 min = ~300 minutes/month. Comfortably inside the allowance.
+#
+# The heart decides nothing and touches no money. It reads two read-only
+# endpoints and writes two files.
+#
+# NOTE ON PATHS: this workflow expects pulse.py, LEDGER.csv and LATEST.md at the
+# REPOSITORY ROOT - which is where they were actually uploaded. If you later move
+# them into a heartbeat/ folder, update the three paths below.
+
+on:
+  schedule:
+    # every hour at :07 - off the hour so we are not competing with everything
+    # else that cron-schedules at :00
+    - cron: '7 * * * *'
+  workflow_dispatch:        # a manual "beat now" button in the Actions tab
+
+permissions:
+  contents: write           # needed to commit the ledger back
+
+concurrency:
+  group: heartbeat
+  cancel-in-progress: false
+
+jobs:
+  beat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout the ledger
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Take one beat
+        env:
+          APP_URL: https://mexzein.onrender.com
+          TIMEOUT: '180'
+          LEDGER: LEDGER.csv
+          LATEST: LATEST.md
+        run: python pulse.py
+
+      - name: Commit the beat
+        run: |
+          git config user.name  "mexzein-heartbeat"
+          git config user.email "heartbeat@users.noreply.github.com"
+          git add LEDGER.csv LATEST.md
+          if git diff --staged --quiet; then
+            echo "no change this hour"
+          else
+            git commit -m "beat: $(date -u +'%Y-%m-%dT%H:%MZ')"
+            git push
+          fi
+
+      # If a beat fails, the row is STILL committed with status=FAIL and the
+      # reason. A gap you can see is a gap you can trust.
+      - name: Report
+        if: always()
+        run: |
+          echo "### Heartbeat" >> $GITHUB_STEP_SUMMARY
+          tail -n 1 LEDGER.csv >> $GITHUB_STEP_SUMMARY || true
