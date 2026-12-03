@@ -819,6 +819,14 @@ CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
                         pass
                     self._conn = None
                     self.stats["reconnects"] = self.stats.get("reconnects", 0) + 1
+                    self._conn_at = 0.0
+                    # fall through and reconnect NOW. Returning _connect() here is
+                    # not enough on its own: the caller must receive a LIVE
+                    # connection, not a half-recovered state.
+                    c = self._connect()
+                    if c is not None:
+                        return c
+                    return None
             return self._connect()
 
     def _init(self):
@@ -973,9 +981,7 @@ CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
                     self._conn = None
                 return None
 
-    def ping(self):
-        if not self.enabled:
-            return {"ok": False, "reachable": False, "reason": "not configured"}
+    def _ping_once(self):
         with self._lock:
             c = self._conn_ok()
             if c is None:
@@ -995,6 +1001,27 @@ CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
                 except Exception:
                     self._conn = None
                 return {"ok": False, "reachable": False, "error": self.last_error}
+
+    def ping(self):
+        """Health must never report a healthy database as unreachable.
+
+        A stale pooled connection is a first-call problem, not a database
+        problem: one forced retry on a fresh connection tells the truth.
+        """
+        if not self.enabled:
+            return {"ok": False, "reachable": False, "reason": "not configured"}
+        first = self._ping_once()
+        if first.get("reachable"):
+            return first
+        # one retry with a brand-new connection before we call the DB down
+        with self._lock:
+            self._conn = None
+            self._conn_at = 0.0
+        second = self._ping_once()
+        if second.get("reachable"):
+            second["recovered_after_retry"] = True
+            return second
+        return first
 
     def status(self):
         p = self.ping()
