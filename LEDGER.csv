@@ -60,3 +60,4 @@ utc,status,fwd_n,fwd_win_pct,fwd_verdict,payouts_90plus,payouts_total,btc,eth,so
 2026-12-03T17:57:51Z,FAIL,,,,,,,,,,,,,,,,forward: /api/forward failed twice: <HTTPError 404: 'Not Found'> | payouts: /api/payouts failed twice: <HTTPError 404: 'Not Found'>
 2026-12-03T19:52:53Z,FAIL,,,,,,,,,,,,,,,,forward: /api/forward failed twice: <HTTPError 404: 'Not Found'> | payouts: /api/payouts failed twice: <HTTPError 404: 'Not Found'>
 2026-12-03T21:51:52Z,FAIL,,,,,,,,,,,,,,,,forward: /api/forward failed twice: <HTTPError 404: 'Not Found'> | payouts: /api/payouts failed twice: <HTTPError 404: 'Not Found'>
+2026-12-03T23:43:22Z,FAIL,,,,,,,,,,,,,,,,forward: /api/forward failed twice: <HTTPError 404: 'Not Found'> | payouts: /api/payouts failed twice: <HTTPError 404: 'Not Found'>
