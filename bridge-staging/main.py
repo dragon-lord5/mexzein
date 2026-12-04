@@ -780,6 +780,7 @@ CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
             c = _p.connect(self.dsn, connect_timeout=10, client_encoding="UTF8")
             c.autocommit = False
             self._conn = c
+            self._conn_at = time.time()
             return c
         except Exception as e:
             self.last_error = _pg_redact(repr(e))[:300]
@@ -787,12 +788,45 @@ CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
             self._conn = None
             return None
 
+    # A pooled Neon connection is silently dropped when left idle. The Python
+    # object still looks open (conn.closed == 0), so the next query fails with
+    # "SSL connection has been closed unexpectedly" even though NOTHING is wrong
+    # with the database. Before reusing a connection that has been sitting idle,
+    # poke it once. If the poke fails, reconnect. One round-trip, only when the
+    # connection is old - hot paths are unaffected.
+    STALE_AFTER_S = 20.0
+
     def _conn_ok(self):
         with self._lock:
             if not self.enabled:
                 return None
             if self._conn is not None and getattr(self._conn, "closed", 0) == 0:
-                return self._conn
+                idle = time.time() - getattr(self, "_conn_at", 0.0)
+                if idle < self.STALE_AFTER_S:
+                    return self._conn
+                try:
+                    with self._conn.cursor() as _c:
+                        _c.execute("SELECT 1")
+                        _c.fetchone()
+                    self._conn.commit()
+                    self._conn_at = time.time()
+                    return self._conn
+                except Exception:
+                    # stale: drop it and open a fresh one
+                    try:
+                        self._conn.close()
+                    except Exception:
+                        pass
+                    self._conn = None
+                    self.stats["reconnects"] = self.stats.get("reconnects", 0) + 1
+                    self._conn_at = 0.0
+                    # fall through and reconnect NOW. Returning _connect() here is
+                    # not enough on its own: the caller must receive a LIVE
+                    # connection, not a half-recovered state.
+                    c = self._connect()
+                    if c is not None:
+                        return c
+                    return None
             return self._connect()
 
     def _init(self):
@@ -940,15 +974,14 @@ CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
                         "losses": row[3], "flats": row[4]}
             except Exception as e:
                 self.last_error = _pg_redact(repr(e))[:300]
+                self.stats["errors"] += 1          # reads must not fail silently
                 try:
                     c.rollback()
                 except Exception:
                     self._conn = None
                 return None
 
-    def ping(self):
-        if not self.enabled:
-            return {"ok": False, "reachable": False, "reason": "not configured"}
+    def _ping_once(self):
         with self._lock:
             c = self._conn_ok()
             if c is None:
@@ -962,11 +995,33 @@ CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
                         "server": str(ver).split(",")[0]}
             except Exception as e:
                 self.last_error = _pg_redact(repr(e))[:300]
+                self.stats["errors"] += 1          # reads must not fail silently
                 try:
                     c.rollback()
                 except Exception:
                     self._conn = None
                 return {"ok": False, "reachable": False, "error": self.last_error}
+
+    def ping(self):
+        """Health must never report a healthy database as unreachable.
+
+        A stale pooled connection is a first-call problem, not a database
+        problem: one forced retry on a fresh connection tells the truth.
+        """
+        if not self.enabled:
+            return {"ok": False, "reachable": False, "reason": "not configured"}
+        first = self._ping_once()
+        if first.get("reachable"):
+            return first
+        # one retry with a brand-new connection before we call the DB down
+        with self._lock:
+            self._conn = None
+            self._conn_at = 0.0
+        second = self._ping_once()
+        if second.get("reachable"):
+            second["recovered_after_retry"] = True
+            return second
+        return first
 
     def status(self):
         p = self.ping()
@@ -1742,6 +1797,7 @@ def _db_dump_lines():
             conn.rollback()
         except Exception:
             PG_SINK._conn = None
+        PG_SINK.stats["errors"] += 1               # backup failures must be visible
         return None, {"error": _pg_redact(repr(e))[:200]}
     text = buf.getvalue()
     payload = _io.BytesIO()
