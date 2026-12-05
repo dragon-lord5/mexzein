@@ -494,6 +494,23 @@ async def payouts_history(auth=Depends(verify_secret)):
     st = PAYOUT_STORE.status()
     st["ok"] = True
     st["ram_only_rows"] = len(PAYOUT_HISTORY)
+    # P1-STATUS: report what the DATABASE holds, not just the local file.
+    # Reporting only the file is how "payouts are not in the database" got
+    # believed when in fact they were. A status endpoint that misleads is the
+    # same class of fault as a health endpoint that lies.
+    try:
+        if "PG_SINK" in globals() and PG_SINK is not None and PG_SINK.enabled:
+            pg = PG_SINK.payout_counts()
+            st["postgres"] = pg
+            if pg.get("ok"):
+                st["backend"] = "postgresql+jsonl_file"
+                st["durable"] = True
+            else:
+                st["postgres_warning"] = "database reachable but counts unavailable"
+        else:
+            st["postgres"] = {"ok": False, "reason": "postgres sink not configured"}
+    except Exception as e:
+        st["postgres"] = {"ok": False, "error": type(e).__name__}
     return st
 
 
@@ -914,6 +931,40 @@ CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
                             [(row[0], str(k), float(v)) for k, v in table.items()])
             return True
         return bool(self._exec(_fn, table, ts, source))
+
+    def payout_counts(self):
+        """READ-ONLY: what the DATABASE actually holds for payouts.
+
+        Deliberately does NOT go through _exec(): _exec queues failed writes into
+        the outbox, and a status query must never be queued as a write.
+        """
+        if not self.enabled:
+            return {"ok": False, "reason": "not configured"}
+        with self._lock:
+            c = self._conn_ok()
+            if c is None:
+                return {"ok": False, "reason": "database unreachable",
+                        "error": self.last_error}
+            try:
+                with c.cursor() as cur:
+                    cur.execute("SELECT count(*) FROM payout_snapshots")
+                    snaps = cur.fetchone()[0]
+                    cur.execute("SELECT count(*) FROM payout_quotes")
+                    quotes = cur.fetchone()[0]
+                    cur.execute("SELECT min(taken_at), max(taken_at) FROM payout_snapshots")
+                    lo, hi = cur.fetchone()
+                c.commit()
+                return {"ok": True, "snapshots": snaps, "quotes": quotes,
+                        "oldest": lo.isoformat() if lo else None,
+                        "newest": hi.isoformat() if hi else None}
+            except Exception as e:
+                self.last_error = _pg_redact(repr(e))[:300]
+                self.stats["errors"] += 1
+                try:
+                    c.rollback()
+                except Exception:
+                    self._conn = None
+                return {"ok": False, "error": self.last_error}
 
     def record_observation(self, experiment_id, instrument, data_source, timeframe,
                            observation_ts, entry_reference, evaluation_result,
