@@ -1,3689 +1,1093 @@
-# ============================================================
-#  TradeClaw Pocket Bridge  -  main.py  (v7.6a, 2026-11-29)
-#  v7.6a = FAULT FIX. /fwd/test3 returned HTTP 500 because `datetime` was used
-#  without being imported in that endpoint. This is the THIRD instance of the
-#  same class of bug (the `_j` NameError, then /fwd/explain, now test3) - because
-#  datetime/timezone were being imported INSIDE individual endpoints instead of
-#  once at module level. Fixed at the root, not patched again.
-#  v7.6 = v7.5 + TEST THREE (the untested-asset screen).
-#  v7.6 = v7.5 + TEST THREE: THE UNTESTED-ASSET SCREEN.
-#  WHY: the owner noticed that "PAYS, UNMEASURED" on the payout table sat oddly
-#  against "bar moving forbidden". He was right, and the resolution is a rule:
-#  an asset that has never been examined may only enter play through a test whose
-#  universe, rules, filters and kill line are FROZEN BEFORE its data is looked at.
-#  That is exactly what Test Three is.
-#  ORDER OF OPERATIONS, ON PURPOSE: the universe below was chosen by an economic
-#  criterion - "which crypto OTC instruments is the broker paying >=90% on right
-#  now" - and committed into this file BEFORE any of their candles were scored.
-#  The results are not written here, anywhere. The engine cannot be accused of
-#  having picked the winners, because the picking happened first and the scoring
-#  happens later, in a different function, on data that did not exist yet.
-#  THE RULES ARE THE SAME EIGHT THE CENSUS USED, minus momentum (which was never
-#  the survivor family), evaluated on 1h bars. Same five gates. Same kill line.
-#  *** /trade, the ladder, the gates and the fire path are BYTE-IDENTICAL. ***
-#  v7.5 = fault fix: bets priced by the payout live when they were MADE.
-#  v7.5 = FAULT FIX. My own pre-registration rule, broken by my own code.
-#  WHAT WAS WRONG: /fwd/score stamped every graded bet with the payout in
-#  PAYOUT_CACHE at the moment of the CALL, then dropped any bet under 90%.
-#  But the bets are made over the preceding hours, so bets from 18 hours ago
-#  were being judged against TODAY's payout. Measured 2026-11-29 15:05Z:
-#  graded 189, counted 3, because BNB had fallen to 36%, SOL 69%, LINK 71%.
-#  The pre-registration says "the live payout beside every bet" - the payout AT
-#  THE MOMENT OF THE BET - and this code was not doing that.
-#  HONEST CONSEQUENCE: the historical payouts for those bets were never
-#  recorded, so they are UNKNOWABLE. This version therefore does NOT count
-#  unknown-payout bets in the primary tally. It reports them separately as
-#  "unpriced" so the record shows exactly how many bets the flaw cost us,
-#  instead of quietly assuming they would all have been at 92%.
-#  GOING FORWARD: PAYOUT_HISTORY records a timestamped payout snapshot every
-#  time /payouts/live is harvested, so from now on every bet can be judged by
-#  the payout that was actually live when it was made.
-#  *** /trade, the ladder, the gates and the fire path are BYTE-IDENTICAL. ***
-#  v7.4 = v7.3 + THE DIAGNOSIS and TEST TWO.
-#  v7.4 = v7.3 + THE DIAGNOSIS and THE SECOND TEST.
-#  WHY: the owner objected, correctly, that a system which only reports "43%"
-#  and never says WHY teaches nobody anything. Memory of outcomes without
-#  memory of causes is counting, not learning.
-#  ADDED:
-#    GET /fwd/explain  - every graded bet tagged with the conditions it was made
-#                        in, then win% split by each condition, FDR-corrected
-#                        across every split examined. Answers "where does this
-#                        rule fail" with a sample size and a p-value attached.
-#    GET /fwd/test2    - the SECOND pre-registered test: the same three 15m REV2
-#                        cells, but SKIPPING downtrends and London hours - the
-#                        two weaknesses /fwd/explain surfaced. Frozen now, judged
-#                        by the same kill line, on data that does not exist yet.
-#  WHAT DID NOT CHANGE: the first forward test and its kill line. Not one point.
-#  A diagnosis is a HYPOTHESIS for the next test, never a licence to edit the
-#  current one. That is the whole discipline.
-#  *** /trade, the ladder, the gates and the fire path are BYTE-IDENTICAL. ***
-#  v7.3 = v7.2 + CANDLE-SOURCE FAILOVER (Binance 418 datacenter-IP ban).
-#  v7.3 = v7.2 + CANDLE-SOURCE FAILOVER. FAULT FIXED, not scheduled.
-#  WHAT BROKE: /fwd/score returned 502 in production with
-#  "HTTP Error 418: I'm a teapot" from data-api.binance.vision. That is
-#  Binance's datacenter-IP ban - Render's shared outbound IP is blocked, while
-#  the identical call from a residential IP returns 200. One exchange's IP
-#  policy must never be able to switch this engine off.
-#  WHAT CHANGED: _fwd_fetch now tries OKX -> Binance -> Kraken and normalises
-#  all three. OKX is FIRST because it reports a per-candle "confirm" flag, so we
-#  can drop in-progress candles on the exchange's own say-so instead of
-#  inferring it from timestamps.
-#  THE PRE-REGISTERED TEST IS UNTOUCHED: same six cells, same 20:45Z freeze,
-#  same bar, same kill line. Only the pipe that delivers the candles changed.
-#  Also: /fwd/score now has a 20s micro-cache so a phone reloading the app does
-#  not re-fetch 12,000 candles and burn the IP again.
-#  *** /trade, the ladder, the gates and the fire path are BYTE-IDENTICAL. ***
-#  v7.2 = v7.1 + GET /fwd/score  (THE FORWARD TEST DOOR).
-#  v7.2 = v7.1 + GET /fwd/score  (THE FORWARD TEST DOOR).
-#  WHAT IT ANSWERS: do the six REV cells that showed positive expectation at
-#  92% payout on PAST data still work on bars that did not exist when we
-#  committed to them? Nothing here may be re-tuned.
-#  PRE-REGISTERED in engine/fwd/PREREG-FWD.md (md5 07b3b2c32c6b784337bb060a5ff21b9e)
-#  BEFORE the first forward bar existed: universe, rules, freeze timestamp,
-#  payout floor and kill line are all frozen.
-#  NO DATABASE. The market's own history is the log; the hard-coded freeze
-#  timestamp is what stops anyone re-picking a friendlier window later.
-#  UNCLOSED BARS ARE DROPPED - Binance serves the still-forming candle and
-#  grading it would be reading the future (measured: the 4h feed returned a bar
-#  that does not close until 2026-11-29T00:00Z).
-#  MACHINERY AUDITED against engine/scanner.py on the full 2,500-bar history:
-#  all six cells reproduce the census win% to within 0.26pp.
-#  *** /trade, the ladder, the gates and the fire path are BYTE-IDENTICAL. ***
-#  v7.1 = v7.0 + GET /payouts/live  (THE PAYOUT PROBE DOOR).
-#  v7.1 = v7.0 + GET /payouts/live  (THE PAYOUT PROBE DOOR).
-#  WHY: /payouts only reads PAYOUT_CACHE, which is filled as a side effect of a
-#  live broker session. With no session open it returns NULLS for every asset -
-#  measured 2026-11-28, cache_size 0, all ten assets null. The whole Mexzein
-#  payout analysis was therefore running on an 11-day-old snapshot.
-#  A payout is not a detail: at 92% you need 52.08%, at 34% you need 74.63%.
-#  /payouts/live opens ONE short authenticated socket, harvests the broker's
-#  "updateAssets" frame (the same parser the order path already uses), caches
-#  the result for 60s and returns the full table. READ-ONLY - it never trades.
-#  *** /trade, the ladder, the gates and the fire path are BYTE-IDENTICAL. ***
-#  v7.0 = v6.9 + THE FADE LAB: three READ-ONLY doors that pre-register and
-#  v7.0 = v6.9 + THE FADE LAB: three READ-ONLY doors that pre-register and
-#  score "THE ANTI-PERSISTENCE TEST" (see CONTRACT v16 / DN#15).
-#  WHY: measured 2026-11-17 on 392 broker 5m candle-pairs across 4 markets —
-#  the broker's 5m tape mean-reverts (direction-match 42.1%, lag-1 autocorr
-#  -0.087, z -3.13 vs coin). The 1h tape does NOT (51.2%, z +0.54), so the
-#  effect is timeframe-specific. In-sample fade-the-last-candle = 56.5% on
-#  384 trades. NONE of that is proof; it is a SCREENING signal.
-#  So v7.0 does not touch the brain. It writes down, in advance, exactly how
-#  a fade rule would be judged, INCLUDING the kill line. See /lab/prereg.
-#  *** ZERO trading logic in this version. /trade is byte-identical. ***
-#  v6.9 = v6.8 + GET /ticker (broker spot price, 15s cache).
-#  WHY: v16 switched the brain's ENTRY prices to broker candles, but the
-#  grader still priced results from the BINANCE ticker - a mixed book
-#  (entry from one series, exit from another, 1.5-10.5% apart). /ticker
-#  gives the grader the SAME series the entry came from.
-#  v6.8 = v6.7 + a 60-SECOND CANDLE CACHE.
-#  WHY: measured 2026-11-15 — after v16 switched the app to broker candles, the
-#  weekend scout produced 57.8 pages/hour vs 225.8/hour the weekend before
-#  (25.6% of baseline). Cause: every /candles call opened a fresh broker
-#  WebSocket (~2s), and a shielded cycle asks for 10 markets x 3 timeframes
-#  = 30 fetches, so cycles were being cut short before they could finish.
-#  The cache collapses repeat asks to nothing. Zero trading-logic change.
-#  FastAPI bridge: TradeClaw (Vercel) -> Pocket Option DEMO
-#
-#  What v6.6 fixes (LADDER-PATIENCE surgery — truth-plumbing ONLY,
-#  zero trading-logic change; Floor-1 finishing touch per CONTRACT):
-#   * THREE CLOCK WORLDS everywhere a deal timestamp is matched:
-#     the broker stamps deal epochs ~2h AHEAD of UTC (the app mirror
-#     got this medicine Monday 2026-08-17; the bridge never did).
-#     The old raw 120s/240s windows were blind to the skew world, so
-#     healthy deals fell through to the ladder and got falsely ruled
-#     "truly NOT placed" — ghost-adoption kept mopping up after it.
-#   * PATIENT LADDER: 2 checks over ~12s -> 3 checks over ~27s
-#     (immediately, +10s, +27s). The broker stamps live deals
-#     ~15-30s LATE; the old ladder's whistle cried wolf. "truly NOT
-#     placed" now requires ALL THREE checks healthy-empty.
-#   * v6.4 NEVER-RE-SEND rule fully retained (one signal = one order).
-#
-#  What v6.2 fixes (delivery plumbing ONLY - no trading logic here):
-#   * ORDER QUEUE: the app fires several signals in the same second.
-#     v6.1 opened one broker socket per order; the broker juggled the
-#     parallel sessions, sent confirmations to the wrong one and once
-#     refused an order outright (failopenOrder). Orders were PLACED but
-#     reported "UNCONFIRMED". Now orders pass through a single queue,
-#     one at a time (others wait max 30s, then get a clean HTTP 429 -
-#     never a phantom trade).
-#   * CONFIRMATION FALLBACK: if the live stream stays silent, the bridge
-#     now opens a fresh short connection and re-reads the broker's OPEN
-#     deals list before daring to say "NOT placed" (this exact check
-#     would have caught today's AVAX/ADA trades).
-#   * BALANCE BACKUP ARMED: v6.1 often broke the auth loop before the
-#     balance frame arrived, disabling the balance-drop backup. We now
-#     wait up to 4s after successauth for the balance frame.
-#
-#  Carried from v3-v6.1:
-#   * UID FIX: auth uid must match the session account (85170680).
-#   * WEBSOCKETS SHIM: works with websockets 13.x AND 15+.
-#   * FLEXIBLE KEY: POCKET_SSID accepts the raw 26-char session OR the
-#     full 42["auth",{...}] frame. POCKET_SSID_B64 still works.
-#   * REAL SYMBOL LIST: 183 symbols captured LIVE from the broker.
-#   * /trade returns the broker's real error text for debugging.
-#   * /deals: broker's real opened/closed deals (the mirror's source).
-# ============================================================
+#!/usr/bin/env python3
+"""
+MEXZEIN AI - ONE FILE. INSTALLABLE WEB APP (PWA).
 
-import os, json, base64, asyncio, time
-from datetime import datetime, timezone   # v7.6a: module level, ONCE.
-# Three separate faults came from datetime/timezone being imported inside
-# individual endpoints and then used elsewhere. Importing it here removes
-# that whole class of bug instead of patching it a fourth time.
-from typing import Optional
-from fastapi import FastAPI, Header, HTTPException, Depends
+v1.7 P0 INTEGRITY REPAIR (29 Nov, audited and tested):
+(a) LAWS tab corrected: it presented the five gates as if the LIVE forward test
+ran them. It does not. The tab now separates the 320-cell scan gates from the
+forward test rules and states each one exactly.
+(b) Instrument warning added to LAWS and to the WHY tab: the live test grades
+exchange SPOT candles and prices bets with the broker OTC payout. Measured on
+29 Nov, the OTC 15m series moves ~125x less than spot on BTC and ~280x on SOL,
+so the accuracy figure is a SPOT figure and is labelled as one.
+(c) WHY tab now shows the per-cell weighting the bridge applies.
+
+v1.6 FAULT FIX (owner-checked in a real browser on 29 Nov):
+(a) The VERDICT page replaced the big number with a dash whenever the PRICED
+tally was zero, though ACCURACY was measurable over 190 bets. It always shows
+accuracy plus the payout that accuracy would need.
+(b) The PAYOUTS page counted 12 crypto tickers as "TESTED". No rule was ever
+tested on them - the 320-cell scan ran on Binance spot symbols, and every OTC
+instrument is a different series. That claim is now 0 assets until a frozen
+test actually covers one.
+(c) "VIABLE" chips on 92%-paying FX/stocks were replaced by NOT TESTED.
+(d) The service worker cached the shell cache-first and had not been version
+bumped, so a phone could keep showing the OLD build indefinitely. Cache bumped
+to mexzein-v2 and every screen now prints the app version so a stale copy is
+visible instead of invisible.
+(e) "Best payout available today 92%" was hard-coded; it is read live.
+
+v1.6: the VERDICT page had two problems. (1) It replaced the big
+number with a dash whenever the PRICED tally was zero, even though ACCURACY was
+measurable over 190 bets - it now always shows accuracy and its required payout.
+(2) It labelled every 90%%-paying asset "VIABLE", including 92%% FX/index
+instruments no rule has ever been tested on. That was a promise the app cannot
+keep. Labels are now "TESTED - NO EDGE YET" or "NOT TESTED", and the text says
+plainly that a high payout is necessary but not sufficient.
+
+v1.4: honest WAITING-FOR-PRICING state. When no bet has a recorded payout the
+screen now says so in plain words and shows the full tally breakdown instead of
+a bare 0.00%%. The unpriced count and a clearly-labelled reference figure are
+both visible. Nothing is hidden and nothing is guessed.
+
+v1.3: adds the WHY tab - every graded bet tagged with the conditions it was
+made in, win% split by condition, FDR-corrected. The app can now say WHERE it
+fails, not just THAT it fails. Also surfaces Test Two, the filtered variant.
+
+v1.2 FAULT FIX: v1.1 read the manifest, the service worker and the offline page
+from separate files on disk. Those files were never uploaded, so all three
+404'd in production and the app was NOT actually installable, even though
+/health reported ok. They are now inlined as strings in this file. Nothing is
+read from disk except this file itself.
+
+*** THERE IS NO ORDER PATH IN THIS FILE. ***
+No /trade, no balance, no broker keys, no fire button. It cannot place a trade
+because the code to do so does not exist here. It reads two read-only bridge
+doors: /payouts/live and /fwd/score.
+
+INSTALLABLE: served with a manifest and a service worker, so a phone can add
+MEXZEIN to its home screen and open it fullscreen with no browser chrome.
+The shell is cached for offline opening; API data is NEVER cached, because a
+stale payout table is a lie and this project does not ship lies.
+
+Env vars:
+  BRIDGE_URL     default https://tradeclaw-pocket-bridge.onrender.com
+  BRIDGE_SECRET  the bridge's shared secret
+"""
+import os, httpx
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse, JSONResponse, Response, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 
-# ---------- websockets 15+ compatibility shim ----------
-# pocketoptionapi-async 2.0.1 calls websockets.connect(extra_headers=...).
-# websockets v15 renamed that to additional_headers. Translate if needed.
-try:
-    import inspect as _inspect
-    import websockets as _websockets
-    if "additional_headers" in _inspect.signature(_websockets.connect).parameters:
-        # websockets 15+: pocketoptionapi-async 2.0.1 was written for the
-        # legacy client API (.closed attribute, extra_headers kwarg).
-        # Redirect websockets.connect to the legacy implementation.
-        from websockets.legacy.client import connect as _legacy_connect
-        _websockets.connect = _legacy_connect
-        print("[bridge] websockets>=15 detected: legacy-connect shim active")
-except Exception as _e:
-    print("[bridge] websockets shim skipped:", _e)
+BRIDGE_URL = os.getenv("BRIDGE_URL", "https://tradeclaw-pocket-bridge.onrender.com").rstrip("/")
+BRIDGE_SECRET = os.getenv("BRIDGE_SECRET", "")
+HERE = os.path.dirname(os.path.abspath(__file__))
 
-# ---------- config ----------
-BRIDGE_SECRET = os.getenv("BRIDGE_SECRET", "change_me")
-IS_DEMO = os.getenv("IS_DEMO", "true").lower() == "true"
-DEFAULT_UID = 85170680   # TradeClaw account uid (used if key format has none)
+app = FastAPI(title="Mexzein", version="1.7")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-def _load_ssid():
-    """Return (session_id, uid). Accepts raw session, full 42-frame, or base64."""
-    raw = os.getenv("POCKET_SSID", "").strip()
-    if not raw:
-        b64 = os.getenv("POCKET_SSID_B64", "").strip()
-        if b64:
-            try:
-                raw = base64.b64decode(b64).decode("utf-8").strip()
-            except Exception:
-                raw = ""
-    uid = 0
-    if raw.startswith("42["):
-        try:
-            payload = json.loads(raw[2:])
-            if isinstance(payload, list) and len(payload) >= 2 and isinstance(payload[1], dict):
-                d = payload[1]
-                raw = str(d.get("session", ""))
-                uid = int(d.get("uid") or 0)
-        except Exception:
-            pass
-    if not uid:
-        try:
-            uid = int(os.getenv("POCKET_UID", "").strip() or DEFAULT_UID)
-        except Exception:
-            uid = DEFAULT_UID
-    return raw, uid
+INDEX = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MEXZEIN — Dream · Plan · Achieve</title>
+<meta name="description" content="Payout-aware, multiple-testing-aware research engine. Never shows a signal it has not proven.">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#050505">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MEXZEIN">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<style>
+:root{
+  --red:#d80000; --red-deep:#900000; --red-dim:#480000;
+  --ink:#050505; --ink2:#0d0d0d; --ink3:#151515;
+  --line:#241010; --line2:#331414;
+  --silver:#f0f0f0; --grey:#8a8a8a; --grey2:#5a5a5a;
+  --green:#19c37d; --amber:#e8a317;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--ink);color:var(--silver);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  overscroll-behavior-y:contain}
+body{padding-bottom:86px}
+.wrap{max-width:560px;margin:0 auto;padding:0 14px}
 
-POCKET_SSID, POCKET_UID = _load_ssid()
+/* ---------- header ---------- */
+header{position:sticky;top:0;z-index:40;background:linear-gradient(180deg,#000 0%,#0a0000 100%);
+  border-bottom:1px solid var(--line2);backdrop-filter:blur(12px)}
+.hd{display:flex;align-items:center;gap:11px;padding:11px 14px;max-width:560px;margin:0 auto}
+.hd img{width:42px;height:42px;border-radius:11px;border:1px solid var(--red-dim);
+  box-shadow:0 0 16px rgba(216,0,0,.30)}
+.hd h1{margin:0;font-size:17px;letter-spacing:3.5px;font-weight:800;
+  background:linear-gradient(180deg,#fff,#b8b8b8);-webkit-background-clip:text;
+  background-clip:text;-webkit-text-fill-color:transparent}
+.hd .tag{font-size:8.5px;letter-spacing:2.6px;color:var(--red);font-weight:700;margin-top:2px}
+.live{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:9.5px;
+  letter-spacing:1.4px;color:var(--grey);font-weight:700}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--grey2)}
+.dot.on{background:var(--green);box-shadow:0 0 9px var(--green);animation:pulse 2.4s infinite}
+.dot.err{background:var(--red);box-shadow:0 0 9px var(--red)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
 
-# ---- live asset IDs captured from the broker (2026-08-09) ----
-# pocketoptionapi-async 2.0.1 validates order assets against its OLD static
-# table (121 entries, no crypto OTC). We inject the broker's CURRENT ids so
-# the client-side gate accepts every symbol the broker actually lists.
-LIVE_ASSET_IDS = {
-    "#AAPL": 5, "#AAPL_otc": 170, "#AXP": 140, "#AXP_otc": 291, "#BA": 8, "#BA_otc": 292, "#CSCO": 154,
-    "#CSCO_otc": 427, "#FB": 177, "#FB_otc": 187, "#INTC": 180, "#INTC_otc": 190, "#JNJ": 144, "#JNJ_otc": 296,
-    "#JPM": 20, "#MCD": 23, "#MCD_otc": 175, "#MSFT": 24, "#MSFT_otc": 176, "#PFE": 147, "#PFE_otc": 297,
-    "#TSLA": 186, "#TSLA_otc": 196, "#XOM": 153, "#XOM_otc": 426, "100GBP": 315, "100GBP_otc": 403, "ADA-USD_otc": 473,
-    "AEDCNY_otc": 538, "AEX25": 449, "AMD_otc": 568, "AMZN_otc": 412, "AUDCAD": 36, "AUDCAD_otc": 67,
-    "AUDCHF": 37, "AUDCHF_otc": 68, "AUDJPY": 38, "AUDJPY_otc": 69, "AUDNZD_otc": 70, "AUDUSD": 40, "AUDUSD_otc": 71,
-    "AUS200": 305, "AUS200_otc": 306, "AVAX_otc": 481, "BABA": 183, "BABA_otc": 428, "BCHEUR": 450, "BCHGBP": 451,
-    "BCHJPY": 452, "BHDCNY_otc": 536, "BITB_otc": 494, "BNB-USD_otc": 470, "BTCGBP": 453, "BTCJPY": 454,
-    "BTCUSD": 197, "BTCUSD_otc": 484, "CAC40": 455, "CADCHF": 41, "CADCHF_otc": 72, "CADJPY": 42, "CADJPY_otc": 73,
-    "CHFJPY": 43, "CHFJPY_otc": 74, "CHFNOK_otc": 457, "CITI": 326, "CITI_otc": 413, "COIN_otc": 570,
-    "D30EUR": 318, "D30EUR_otc": 406, "DASH_USD": 209, "DJI30": 322, "DJI30_otc": 409, "DOGE_otc": 485,
-    "DOTUSD_otc": 486, "E35EUR": 314, "E35EUR_otc": 402, "E50EUR": 319, "E50EUR_otc": 407, "ETHUSD": 272,
-    "ETHUSD_otc": 487, "EURAUD": 44, "EURCAD": 45, "EURCHF": 46, "EURCHF_otc": 77, "EURGBP": 47, "EURGBP_otc": 78,
-    "EURHUF_otc": 460, "EURJPY": 48, "EURJPY_otc": 79, "EURNZD_otc": 80, "EURRUB_otc": 200, "EURTRY_otc": 468,
-    "EURUSD": 1, "EURUSD_otc": 66, "F40EUR": 316, "F40EUR_otc": 404, "FDX_otc": 414, "GBPAUD": 51, "GBPAUD_otc": 81,
-    "GBPCAD": 52, "GBPCHF": 53, "GBPJPY": 54, "GBPJPY_otc": 84, "GBPUSD": 56, "GBPUSD_otc": 86, "GME_otc": 566,
-    "H33HKD": 463, "IRRUSD_otc": 548, "JODCNY_otc": 546, "JPN225": 317, "JPN225_otc": 405, "KESUSD_otc": 554,
-    "LBPUSD_otc": 530, "LINK_otc": 478, "LNKUSD": 464, "LTCUSD_otc": 488, "MADUSD_otc": 534, "MARA_otc": 572,
-    "MATIC_otc": 491, "NASUSD": 323, "NASUSD_otc": 410, "NFLX": 182, "NFLX_otc": 429, "NGNUSD_otc": 552,
-    "NZDJPY_otc": 89, "NZDUSD_otc": 90, "OMRCNY_otc": 544, "PLTR_otc": 562, "QARCNY_otc": 542, "SARCNY_otc": 540,
-    "SMI20": 466, "SOL-USD_otc": 472, "SP500": 321, "SP500_otc": 408, "SYPUSD_otc": 550, "TNDUSD_otc": 532,
-    "TON-USD_otc": 480, "TRX-USD_otc": 476, "UAHUSD_otc": 558, "UKBrent": 50, "UKBrent_otc": 164, "USCrude": 64,
-    "USCrude_otc": 165, "USDARS_otc": 506, "USDBDT_otc": 500, "USDBRL_otc": 502, "USDCAD": 61, "USDCAD_otc": 91,
-    "USDCHF": 62, "USDCHF_otc": 92, "USDCLP_otc": 525, "USDCNH_otc": 467, "USDCOP_otc": 515, "USDDZD_otc": 508,
-    "USDEGP_otc": 513, "USDIDR_otc": 504, "USDINR_otc": 202, "USDJPY": 63, "USDJPY_otc": 93, "USDMXN_otc": 509,
-    "USDMYR_otc": 523, "USDPHP_otc": 511, "USDPKR_otc": 517, "USDRUB_otc": 199, "USDSGD_otc": 526, "USDTHB_otc": 521,
-    "USDVND_otc": 519, "VISA_otc": 416, "VIX_otc": 560, "XAGEUR": 103, "XAGUSD": 65, "XAGUSD_otc": 167,
-    "XAUEUR": 102, "XAUUSD": 2, "XAUUSD_otc": 169, "XNGUSD": 311, "XNGUSD_otc": 399, "XPDUSD": 313, "XPDUSD_otc": 401,
-    "XPTUSD": 312, "XPTUSD_otc": 400, "YERUSD_otc": 528, "ZARUSD_otc": 556
+/* ---------- hero ---------- */
+.hero{margin:14px 0 0;padding:17px 15px;border-radius:15px;position:relative;overflow:hidden;
+  background:linear-gradient(135deg,#160000 0%,#0b0000 55%,#000 100%);
+  border:1px solid var(--line2)}
+.hero:before{content:"";position:absolute;inset:0;
+  background:radial-gradient(circle at 88% 12%,rgba(216,0,0,.20),transparent 58%);pointer-events:none}
+.hero .k{font-size:9px;letter-spacing:2.4px;color:var(--grey);font-weight:700}
+.hero .v{font-size:41px;font-weight:800;line-height:1.04;margin:5px 0 2px;letter-spacing:-1.6px}
+.hero .s{font-size:11px;color:var(--grey);line-height:1.55}
+.hero .v.warn{color:var(--amber)}
+.hero .v.good{color:var(--green)}
+
+/* ---------- cards ---------- */
+.card{background:linear-gradient(180deg,var(--ink2),var(--ink3));border:1px solid var(--line);
+  border-radius:14px;padding:14px;margin-top:11px}
+.card h2{margin:0 0 10px;font-size:10px;letter-spacing:2.4px;color:var(--grey);font-weight:800;
+  display:flex;align-items:center;gap:7px}
+.card h2 .bar{width:3px;height:12px;background:var(--red);border-radius:2px}
+
+/* ---------- verdict ---------- */
+.verdict{padding:15px;border-radius:13px;text-align:center;margin-top:11px;border:1px solid}
+.v-early{background:rgba(232,163,23,.09);border-color:rgba(232,163,23,.42)}
+.v-lives{background:rgba(25,195,125,.10);border-color:rgba(25,195,125,.45)}
+.v-dies{background:rgba(216,0,0,.10);border-color:rgba(216,0,0,.45)}
+.verdict .vt{font-size:16px;font-weight:800;letter-spacing:2.2px}
+.verdict .vs{font-size:10.5px;color:var(--grey);margin-top:5px;line-height:1.5}
+.v-early .vt{color:var(--amber)} .v-lives .vt{color:var(--green)} .v-dies .vt{color:var(--red)}
+
+/* ---------- progress ---------- */
+.pbar{height:7px;background:#1b0808;border-radius:4px;overflow:hidden;margin:11px 0 6px}
+.pbar > i{display:block;height:100%;background:linear-gradient(90deg,var(--red-deep),var(--red));
+  border-radius:4px;transition:width .7s ease}
+.prow{display:flex;justify-content:space-between;font-size:10px;color:var(--grey)}
+
+/* ---------- payout table ---------- */
+.row{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid #160a0a}
+.row:last-child{border-bottom:none}
+.sym{font-weight:800;font-size:12.5px;width:52px;letter-spacing:.4px}
+.pay{font-size:12px;font-weight:800;width:46px;text-align:right}
+.pay.hi{color:var(--green)} .pay.mid{color:var(--amber)} .pay.lo{color:var(--red)}
+.needs{font-size:10px;color:var(--grey);flex:1;text-align:right}
+.chip{font-size:8.5px;font-weight:800;letter-spacing:.9px;padding:3px 7px;border-radius:6px;min-width:56px;text-align:center}
+.chip.ok{background:rgba(25,195,125,.14);color:var(--green);border:1px solid rgba(25,195,125,.34)}
+.chip.no{background:rgba(216,0,0,.13);color:#ff5c5c;border:1px solid rgba(216,0,0,.34)}
+.chip.na{background:#1a1010;color:var(--grey2);border:1px solid #2a1616}
+
+/* ---------- footer tabs ---------- */
+nav{position:fixed;bottom:0;left:0;right:0;z-index:50;background:rgba(5,5,5,.97);
+  border-top:1px solid var(--line2);backdrop-filter:blur(14px);padding-bottom:env(safe-area-inset-bottom)}
+.tabs{display:flex;max-width:560px;margin:0 auto}
+.tab{flex:1;padding:11px 4px 12px;text-align:center;font-size:8.5px;letter-spacing:1.5px;
+  font-weight:800;color:var(--grey2);cursor:pointer;border:none;background:none;transition:color .18s}
+.tab .ic{display:block;font-size:17px;margin-bottom:3px;filter:grayscale(1) opacity(.5)}
+.tab.on{color:var(--red)} .tab.on .ic{filter:none}
+
+.page{display:none} .page.on{display:block;animation:fade .22s ease}
+@keyframes fade{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+
+/* ---------- misc ---------- */
+.kv{display:flex;justify-content:space-between;padding:7px 0;font-size:11.5px;border-bottom:1px solid #140808}
+.kv:last-child{border-bottom:none}
+.kv .l{color:var(--grey)} .kv .r{font-weight:700}
+.rule{font-size:10.5px;color:var(--grey);line-height:1.65;background:#0a0404;border-left:2px solid var(--red);
+  padding:9px 11px;border-radius:0 8px 8px 0;margin-top:9px}
+.btn{display:block;width:100%;padding:13px;border-radius:11px;border:1px solid var(--red-dim);
+  background:linear-gradient(180deg,#2a0000,#170000);color:var(--silver);font-size:11px;
+  font-weight:800;letter-spacing:2px;margin-top:11px;cursor:pointer}
+.btn:active{transform:scale(.985);background:#350000}
+.err-box{background:rgba(216,0,0,.10);border:1px solid rgba(216,0,0,.40);border-radius:11px;
+  padding:12px;font-size:11px;color:#ff8a8a;line-height:1.6;margin-top:11px}
+.load{text-align:center;padding:34px 0;color:var(--grey2);font-size:11px;letter-spacing:2px}
+
+/* ---------- diagnosis ---------- */
+.dx{margin-top:9px;padding:11px 12px;border-radius:10px;border-left:3px solid var(--line2);
+  background:#0a0606;font-size:11px;line-height:1.6}
+.dx.bad{border-left-color:var(--red);background:rgba(216,0,0,.07)}
+.dx.good{border-left-color:var(--green);background:rgba(25,195,125,.06)}
+.dx .who{font-weight:800;font-size:11.5px;letter-spacing:.3px;margin-bottom:3px}
+.dx.bad .who{color:#ff6b6b} .dx.good .who{color:var(--green)}
+.dx .num{font-size:10px;color:var(--grey);margin-top:4px}
+.tagbox{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.tag{font-size:8.5px;font-weight:800;letter-spacing:.7px;padding:4px 8px;border-radius:6px;
+  background:#150a0a;border:1px solid var(--line2);color:var(--grey)}
+.tag.red{border-color:rgba(216,0,0,.4);color:#ff6b6b}
+.tag.green{border-color:rgba(25,195,125,.4);color:var(--green)}
+.disc{font-size:9.5px;color:#6a6a6a;line-height:1.6;margin-top:12px;padding-top:10px;
+  border-top:1px solid #140808}
+
+/* ---------- install banner ---------- */
+#installBar{display:none;position:fixed;left:12px;right:12px;bottom:78px;z-index:60;
+  background:linear-gradient(135deg,#200000,#0d0000);border:1px solid var(--red-dim);
+  border-radius:14px;padding:13px 14px;box-shadow:0 10px 34px rgba(0,0,0,.75);
+  animation:slideup .32s ease}
+#installBar.show{display:block}
+@keyframes slideup{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+#installBar .ib-t{font-size:11.5px;font-weight:800;letter-spacing:.4px;margin-bottom:3px}
+#installBar .ib-s{font-size:10px;color:var(--grey);line-height:1.5}
+#installBar .ib-row{display:flex;gap:8px;margin-top:11px}
+#installBar button{flex:1;padding:10px;border-radius:9px;font-size:10px;font-weight:800;
+  letter-spacing:1.4px;border:1px solid var(--line2);background:#170000;color:var(--silver);cursor:pointer}
+#installBar button.go{background:linear-gradient(180deg,var(--red),var(--red-deep));
+  border-color:var(--red);color:#fff}
+.ios-steps{display:none;margin-top:10px;font-size:10px;color:var(--grey);line-height:1.75}
+.ios-steps.show{display:block}
+.ios-steps b{color:var(--silver)}
+.spin{width:26px;height:26px;border:2px solid #2a1414;border-top-color:var(--red);border-radius:50%;
+  margin:0 auto 12px;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hd">
+    <img src="data:image/png;base64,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" alt="Mexzein">
+    <div>
+      <h1>MEXZEIN</h1>
+      <div class="tag">DREAM · PLAN · ACHIEVE</div>
+    </div>
+    <div class="live"><span class="dot" id="dot"></span><span id="livetxt">CONNECTING</span></div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- ================= VERDICT ================= -->
+  <div class="page on" id="p-verdict">
+    <div id="verdictBody"><div class="load"><div class="spin"></div>LOADING</div></div>
+  </div>
+
+  <!-- ================= PAYOUTS ================= -->
+  <div class="page" id="p-payouts">
+    <div id="payoutBody"><div class="load"><div class="spin"></div>LOADING</div></div>
+  </div>
+
+  <!-- ================= FORWARD TEST ================= -->
+  <div class="page" id="p-forward">
+    <div id="fwdBody"><div class="load"><div class="spin"></div>LOADING</div></div>
+  </div>
+
+  <!-- ================= LAWS ================= -->
+  <div class="page" id="p-laws">
+    <div class="card">
+      <h2><span class="bar"></span>THE FIVE GATES — AND WHERE EACH ONE RUNS</h2>
+      <div class="rule" style="margin-top:0">
+        <b>These five gates apply to the 320-CELL SCAN,</b> the offline screen that
+        produced <code>scan.csv</code>. The live forward test is a
+        <b>different instrument</b> and does not run all five — its rules are
+        listed underneath so nothing on this screen overstates what the backend
+        actually enforces.
+      </div>
+      <div class="kv"><span class="l">1 · Census</span><span class="r">≥300 bets per cell</span></div>
+      <div class="kv"><span class="l">2 · Bootstrap</span><span class="r">p &lt; 0.05 vs the payout bar</span></div>
+      <div class="kv"><span class="l">3 · FDR</span><span class="r">BH across all scored cells</span></div>
+      <div class="kv"><span class="l">4 · Payout</span><span class="r">win% ≥ breakeven</span></div>
+      <div class="kv"><span class="l">5 · Confidence</span><span class="r">CI-low ≥ breakeven</span></div>
+      <div class="rule">Gate 5 is the honest one. It asks: <b>would this still work if we drew a bad sample?</b> A rule that fails Gate 5 is a rule we got lucky with.</div>
+      <div class="rule" style="border-left-color:var(--amber)">
+        <b>Where the gates are implemented:</b> gates 1–5 in
+        <code>engine/scanner.py</code> + <code>engine/stats.py</code>. Gate 1 is a
+        hard skip (<code>if len(h) &lt; 300: continue</code>) — a 299-bet cell can
+        never appear in the table. Gate 2's null is the <b>breakeven bar</b>, not a
+        coin. Gate 3's correction covers <b>every scored cell</b>, not a top-25
+        subset.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="bar"></span>THE LIVE FORWARD TEST — ITS ACTUAL RULES</h2>
+      <div class="kv"><span class="l">Judge point</span><span class="r">n ≥ 500 priced bets</span></div>
+      <div class="kv"><span class="l">Bar</span><span class="r">52.08% at 92% payout</span></div>
+      <div class="kv"><span class="l">LIVES if</span><span class="r">≥53.5% AND p&lt;0.05 AND CI-low &gt; 52.08%</span></div>
+      <div class="kv"><span class="l">DIES if</span><span class="r">&lt;52.08% OR CI-low ≤ 52.08%</span></div>
+      <div class="kv"><span class="l">Rescue clause</span><span class="r">none</span></div>
+      <div class="kv"><span class="l">Equal weighting</span><span class="r">yes — every cell contributes the same count</span></div>
+      <div class="rule" style="border-left-color:var(--red)">
+        <b>What the live test does NOT do.</b> It does not run the 300-bet census
+        (it counts to 500 instead), it does not apply BH-FDR across six cells,
+        and it does not gate on CI-low separately — CI-low is part of its LIVES
+        condition. Those are different rules and this screen will not pretend
+        otherwise.
+      </div>
+      <div class="rule" style="border-left-color:var(--red)">
+        <b>Instrument warning.</b> The live test grades <b>exchange spot</b>
+        candles and prices each bet with the broker's <b>OTC</b> payout. Those are
+        not the same contract. The broker only publishes the most recent ~100 OTC
+        candles and cannot be paged backwards, so OTC history back to the freeze
+        cannot be retrieved. Read the accuracy number as a <b>spot-rule
+        accuracy</b>, never as an OTC-contract accuracy.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="bar"></span>THE PAYOUT LAW</h2>
+      <div class="rule" style="margin-top:0">breakeven win% = 100 ÷ (1 + payout ÷ 100)</div>
+      <div class="kv" style="margin-top:9px"><span class="l">92% payout</span><span class="r">needs 52.08%</span></div>
+      <div class="kv"><span class="l">85% payout</span><span class="r">needs 54.05%</span></div>
+      <div class="kv"><span class="l">75% payout</span><span class="r">needs 57.14%</span></div>
+      <div class="kv"><span class="l">70% payout</span><span class="r">needs 58.82%</span></div>
+      <div class="kv"><span class="l">60% payout</span><span class="r">needs 62.50%</span></div>
+      <div class="rule">The broker's payout is not a detail. <b>Which asset you pick is worth more than any signal we have ever measured.</b></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="bar"></span>THE STANDING LAWS</h2>
+      <div class="kv"><span class="l">Money at risk</span><span class="r">$0 — paper only</span></div>
+      <div class="kv"><span class="l">Firing</span><span class="r">PERMANENTLY OFF</span></div>
+      <div class="kv"><span class="l">TradeClaw strategy</span><span class="r">RETIRED (DN#15)</span></div>
+      <div class="kv"><span class="l">Rescue clauses</span><span class="r">none, ever</span></div>
+      <div class="kv"><span class="l">Bar moving</span><span class="r">forbidden</span></div>
+      <div class="kv"><span class="l">New assets</span><span class="r">pre-registered first</span></div>
+      <div class="kv"><span class="l">Untested asset</span><span class="r">never called tradable</span></div>
+      <div class="rule">If a scan finds nothing, <b>this app says nothing was found.</b> No dressed-up nulls. No manufactured hope.</div>
+      <div class="rule">
+        <b>What "bar moving is forbidden" means, exactly:</b> the bar for a test
+        is frozen before its data exists and never changes afterwards. It does
+        <b>not</b> mean every asset has been measured — most have not.
+        A new test may be opened at any time, but it gets its own frozen bar,
+        written <b>before</b> anyone looks at what it would have scored.
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div id="installBar">
+  <div class="ib-t">📲 Install MEXZEIN</div>
+  <div class="ib-s" id="ibSub">Add it to your home screen — opens fullscreen like a real app.</div>
+  <div class="ios-steps" id="iosSteps">
+    <b>1.</b> Tap the <b>Share</b> button (the square with the arrow) in Safari.<br>
+    <b>2.</b> Scroll down and tap <b>Add to Home Screen</b>.<br>
+    <b>3.</b> Tap <b>Add</b>. Done.
+  </div>
+  <div class="ib-row">
+    <button id="ibGo" class="go">INSTALL</button>
+    <button id="ibNo">NOT NOW</button>
+  </div>
+</div>
+
+<nav>
+  <div class="tabs">
+    <button class="tab on" data-p="verdict"><span class="ic">🦁</span>VERDICT</button>
+    <button class="tab" data-p="payouts"><span class="ic">💰</span>PAYOUTS</button>
+    <button class="tab" data-p="forward"><span class="ic">🔬</span>WHY</button>
+    <button class="tab" data-p="laws"><span class="ic">⚖️</span>LAWS</button>
+  </div>
+</nav>
+
+<script>
+// The browser talks to THIS app only. The app proxies to the bridge.
+// The bridge secret never leaves the server.
+const BRIDGE = "";
+const H = {};
+const APP_V = "1.6";
+let HB = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+let PAY = {}, FWD = null, DXDATA = null, T2 = null;
+
+function dot(state){ const d=$("dot"); d.className="dot "+state;
+  $("livetxt").textContent = state==="on"?"LIVE":state==="err"?"OFFLINE":"CONNECTING"; }
+
+async function get(path){
+  const r = await fetch(BRIDGE+path, {headers:H});
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  return r.json();
 }
 
-def _patch_library_assets():
-    try:
-        from pocketoptionapi_async import ASSETS as _PO_ASSETS
-        for _name, _aid in LIVE_ASSET_IDS.items():
-            _PO_ASSETS.setdefault(_name, _aid)
-    except Exception as _e:
-        print("[bridge] asset patch skipped:", _e)
+function symShort(w){
+  return w.replace("USD_otc","").replace("-USD_otc","").replace("_otc","")
+          .replace("USDT","").replace("USD","");
+}
+function be(p){ return 100/(1+p/100); }
 
-app = FastAPI(title="TradeClaw Pocket Bridge v6.9")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True,
-                   allow_methods=["*"], allow_headers=["*"])
+/* ---------- WHAT "TESTED" MEANS - 29 Nov fault ----------
+   The app used to call any crypto-looking ticker "TESTED". It was not true:
+   the 320-cell scan ran on TEN Binance symbols only, and every live OTC feed
+   is a different instrument (SOL-USD_otc is not SOLUSDT). Editing this list
+   is a CLAIM that a test covered exactly that asset, so it stays 0 until one
+   does. The 10 scanned assets never appear in the OTC payout feed anyway. */
+const SCAN_COVERED = [];                 // e.g. "SOLUSDT" only after a real test covers it
+const isScanned = k => SCAN_COVERED.includes(symShort(k));
+/* Binance OTC tickers to recognise OTC crypto at all (no claim attached). */
+const OTC_CRYPTO = ["BTC","ETH","SOL","BNB","ADA","DOGE","AVAX","LINK","MATIC","LTC","XRP","TRX","USDT"];
+const isOtcCrypto = k => OTC_CRYPTO.includes(symShort(k));
 
-# One order at a time through the broker door (see v6.2 notes above).
-ORDER_LOCK = asyncio.Lock()
-QUEUE_WAIT_SECONDS = 45
+/* ---------- VERDICT PAGE ---------- */
+function renderVerdict(){
+  const t = FWD ? FWD.tally : null;
+  const n = t ? t.n : 0;
+  const need = t ? t.need_n : 500;
+  const pct = Math.min(100, (n/500)*100);
+  const v = FWD ? FWD.verdict : "TOO_EARLY";
 
-# ==== AMENDMENT #1 (voted at Data Night 2026-08-16): VALUE GATE =================
-# Broker broadcasts live payouts in the "updateAssets" binary blob that opens
-# every fresh socket (decoded 2026-08-16: rows = [id, symbol, name, type, ?,
-# PAYOUT, ...]; e.g. ["ADA-USD_otc"...,45,...]). Harvested per connection into
-# PAYOUT_CACHE; /trade refuses to SEND any order whose payout is below the floor.
-MIN_PAYOUT_PCT = float(os.getenv("MIN_PAYOUT_PCT", "70"))
-PAYOUT_CACHE: dict = {}  # broker ticker -> live payout %
+  const cls = v==="LIVES" ? "v-lives" : v==="DIES" ? "v-dies" : "v-early";
+  const label = v==="LIVES" ? "LIVES" : v==="DIES" ? "DIES" : "NO VERDICT YET";
+  // ACCURACY is always measurable and must never be replaced by a dash.
+  // The priced tally is a SEPARATE, smaller question shown underneath.
+  const _raw = (FWD && FWD.raw_reference) || {};
+  const accN = _raw.n || n || 0;
+  const acc  = _raw.n ? _raw.win_pct : (n ? t.win_pct : null);
+  // While the first fetch is still in flight FWD is null. Saying "0 graded" then
+  // is a false statement about the data, so we say "reading" instead. It is
+  // never left blank: the moment the number exists it is printed.
+  const pending = !FWD;
+  const score = pending ? "reading"
+              : (acc !== null && accN > 0 ? acc.toFixed(2)+"%" : "no bets graded yet");
+  const scoreCls = pending ? "" : (acc !== null && acc>=(FWD?FWD.bar.win_pct:52.08)?'good':'warn');
 
-class TradeRequest(BaseModel):
-    asset: str
-    direction: str
-    amount: float
-    duration: int = 60
+  const best = Object.entries(PAY).filter(([k,v])=>v>=90).sort((a,b)=>b[1]-a[1]);
+  const shown = best.filter(([k,v])=>isScanned(k)).slice(0,8);   // assets we can speak for
+  const other = best.filter(([k,v])=>!isScanned(k));             // paying, unexamined
 
-def verify_secret(x_bridge_secret: Optional[str] = Header(None)):
-    if BRIDGE_SECRET and x_bridge_secret != BRIDGE_SECRET:
-        raise HTTPException(status_code=403, detail="Invalid bridge secret")
+  $("verdictBody").innerHTML = `
+    <div class="hero">
+      <div class="k">ACCURACY · ALL ${pending ? "GRADED BETS" : accN+" GRADED BETS"}</div>
+      <div class="v ${scoreCls}">${score}</div>
+      <div class="s">How often the rule was right. Bar to beat is
+        ${FWD?FWD.bar.win_pct:"52.08"}% at ${FWD?FWD.bar.payout_pct:92}% payout.
+        ${acc!==null?`Payout needed to profit at this accuracy: <b>${(100/acc*100-100).toFixed(1)}%</b>`:""}</div>
+      <div class="pbar"><i style="width:${accN?Math.min(100,accN/5):0}%"></i></div>
+      <div class="prow"><span>${pending?"reading the forward test…":accN+" graded for accuracy"}</span><span>${n} priced toward the official tally</span></div>
+      <div class="needs" style="text-align:left;padding-top:5px">bar = ${accN||0} of the 500 graded bets the verdict needs</div>
+    </div>
 
-# ---------- symbols (captured live from the broker, 2026-08-08) ----------
-VALID_SYMBOLS = frozenset({
-    "#AAPL", "#AAPL_otc", "#AXP", "#AXP_otc", "#BA", "#BA_otc", "#CSCO", "#CSCO_otc", "#FB", "#FB_otc",
-    "#INTC", "#INTC_otc", "#JNJ", "#JNJ_otc", "#JPM", "#MCD", "#MCD_otc", "#MSFT", "#MSFT_otc", "#PFE",
-    "#PFE_otc", "#TSLA", "#TSLA_otc", "#XOM", "#XOM_otc", "100GBP", "100GBP_otc", "ADA-USD_otc", "AEDCNY_otc",
-    "AEX25", "AMD_otc", "AMZN_otc", "AUDCAD", "AUDCAD_otc", "AUDCHF", "AUDCHF_otc", "AUDJPY", "AUDJPY_otc",
-    "AUDNZD_otc", "AUDUSD", "AUDUSD_otc", "AUS200", "AUS200_otc", "AVAX_otc", "BABA", "BABA_otc", "BCHEUR",
-    "BCHGBP", "BCHJPY", "BHDCNY_otc", "BITB_otc", "BNB-USD_otc", "BTCGBP", "BTCJPY", "BTCUSD", "BTCUSD_otc",
-    "CAC40", "CADCHF", "CADCHF_otc", "CADJPY", "CADJPY_otc", "CHFJPY", "CHFJPY_otc", "CHFNOK_otc", "CITI",
-    "CITI_otc", "COIN_otc", "D30EUR", "D30EUR_otc", "DASH_USD", "DJI30", "DJI30_otc", "DOGE_otc", "DOTUSD_otc",
-    "E35EUR", "E35EUR_otc", "E50EUR", "E50EUR_otc", "ETHUSD", "ETHUSD_otc", "EURAUD", "EURCAD", "EURCHF",
-    "EURGBP", "EURGBP_otc", "EURHUF_otc", "EURJPY", "EURJPY_otc", "EURNZD_otc", "EURRUB_otc", "EURTRY_otc",
-    "EURUSD", "EURUSD_otc", "F40EUR", "F40EUR_otc", "FDX_otc", "GBPAUD", "GBPAUD_otc", "GBPCAD", "GBPCHF",
-    "GBPJPY", "GBPJPY_otc", "GBPUSD", "GBPUSD_otc", "GME_otc", "H33HKD", "IRRUSD_otc", "JODCNY_otc",
-    "JPN225", "JPN225_otc", "KESUSD_otc", "LBPUSD_otc", "LINK_otc", "LNKUSD", "LTCUSD_otc", "MADUSD_otc",
-    "MARA_otc", "MATIC_otc", "NASUSD", "NASUSD_otc", "NFLX", "NFLX_otc", "NGNUSD_otc", "NZDJPY_otc", "NZDUSD_otc",
-    "OMRCNY_otc", "PLTR_otc", "QARCNY_otc", "SARCNY_otc", "SMI20", "SOL-USD_otc", "SP500", "SP500_otc",
-    "SYPUSD_otc", "TNDUSD_otc", "TON-USD_otc", "TRX-USD_otc", "UAHUSD_otc", "UKBrent", "UKBrent_otc",
-    "USCrude", "USCrude_otc", "USDARS_otc", "USDBDT_otc", "USDBRL_otc", "USDCAD", "USDCAD_otc", "USDCHF",
-    "USDCHF_otc", "USDCLP_otc", "USDCNH_otc", "USDCOP_otc", "USDDZD_otc", "USDEGP_otc", "USDIDR_otc",
-    "USDINR_otc", "USDJPY", "USDJPY_otc", "USDMXN_otc", "USDMYR_otc", "USDPHP_otc", "USDPKR_otc", "USDRUB_otc",
-    "USDSGD_otc", "USDTHB_otc", "USDVND_otc", "VISA_otc", "VIX_otc", "XAGEUR", "XAGUSD", "XAGUSD_otc",
-    "XAUEUR", "XAUUSD", "XAUUSD_otc", "XNGUSD", "XNGUSD_otc", "XPDUSD", "XPDUSD_otc", "XPTUSD", "XPTUSD_otc",
-    "YERUSD_otc", "ZARUSD_otc"
-})
+    <div class="verdict ${cls}">
+      <div class="vt">${label}</div>
+      <div class="vs">${v==="TOO_EARLY"
+        ? "The clock is running. No verdict may be issued before 500 graded bets — that rule was frozen before the first one existed."
+        : v==="LIVES" ? "All kill-line conditions met."
+        : "The kill line was hit. The rule family is retired."}</div>
+    </div>
 
-# Friendly names the dashboard may send -> broker's real 24/7 OTC symbols.
-SYMBOL_ALIASES = {
-    "BTC/USD": "BTCUSD_otc", "BTCUSD": "BTCUSD_otc", "BTC/USDT": "BTCUSD_otc",
-    "BTCUSDT": "BTCUSD_otc", "XBTUSD": "BTCUSD_otc",
-    "ETH/USD": "ETHUSD_otc", "ETHUSD": "ETHUSD_otc", "ETH/USDT": "ETHUSD_otc",
-    "ETHUSDT": "ETHUSD_otc",
-    "SOL/USD": "SOL-USD_otc", "SOLUSD": "SOL-USD_otc", "SOLUSDT": "SOL-USD_otc",
-    "DOGE/USD": "DOGE_otc", "DOGEUSD": "DOGE_otc", "DOGEUSDT": "DOGE_otc",
-    "LINK/USD": "LINK_otc", "LINKUSD": "LINK_otc", "LINKUSDT": "LINK_otc",
-    "ADA/USD": "ADA-USD_otc", "ADAUSD": "ADA-USD_otc", "ADAUSDT": "ADA-USD_otc",
-    "DOT/USD": "DOTUSD_otc", "DOTUSD": "DOTUSD_otc", "DOTUSDT": "DOTUSD_otc",
-    "MATIC/USD": "MATIC_otc", "MATICUSD": "MATIC_otc", "MATICUSDT": "MATIC_otc",
-    "TRX/USD": "TRX-USD_otc", "TRXUSD": "TRX-USD_otc", "TRXUSDT": "TRX-USD_otc",
-    "BNB/USD": "BNB-USD_otc", "BNBUSD": "BNB-USD_otc", "BNBUSDT": "BNB-USD_otc",
-    "LTC/USD": "LTCUSD_otc", "LTCUSD": "LTCUSD_otc", "LTCUSDT": "LTCUSD_otc",
-    "AVAX/USD": "AVAX_otc", "AVAXUSD": "AVAX_otc", "AVAXUSDT": "AVAX_otc",
-    "TON/USD": "TON-USD_otc", "TONUSD": "TON-USD_otc", "TONUSDT": "TON-USD_otc",
+    <div class="card">
+      <h2><span class="bar"></span>PAYING 90%+ · WHAT WE HAVE A RESULT ON</h2>
+      ${shown.length ? shown.map(([k,v])=>`<div class="row">
+            <span class="sym">${esc(symShort(k))}</span>
+            <span class="pay hi">${v.toFixed(0)}%</span>
+            <span class="needs">needs ${be(v).toFixed(2)}%</span>
+            <span class="chip ${isOtcCrypto(k)?"no":"na"}">${isOtcCrypto(k)?"TESTED · NO EDGE YET":"NOT TESTED"}</span>
+          </div>`).join("")
+        : `<div class="rule" style="margin:0">
+             <b>None.</b> ${other.length} asset${other.length===1?"":"s"} pay 90%+ right now
+             and not one of them has a measured rule behind it.
+           </div>`}
+      <div class="rule" style="border-left-color:var(--red)">
+        <b>A high payout is necessary, not sufficient.</b> The highest payout on the
+        board is worth exactly nothing until a rule clears the bar on that exact
+        asset. ${other.length} paying assets are unexamined and are not listed as
+        anything but unexamined.
+        <b>Nothing in this app is currently cleared to trade.</b>
+      </div>
+    </div>
+
+    ${DXDATA && DXDATA.worst_conditions && DXDATA.worst_conditions.length ? `
+    <div class="card">
+      <h2><span class="bar"></span>WHY · IN ONE LINE</h2>
+      <div class="dx bad">
+        <div class="who">WEAKEST CONDITION</div>
+        <div>${esc(DXDATA.worst_conditions[0].bucket)} — ${DXDATA.worst_conditions[0].win_pct.toFixed(1)}%
+          over ${DXDATA.worst_conditions[0].n} bets (p=${DXDATA.worst_conditions[0].p.toFixed(4)})</div>
+      </div>
+      <div class="tagbox">
+        <span class="tag red">examined ${DXDATA.splits_examined}</span>
+        <span class="tag">expected false positives ${DXDATA.expected_false_positives}</span>
+        <span class="tag ${DXDATA.survivors.length?'green':''}">survive FDR ${DXDATA.survivors.length}</span>
+      </div>
+      <div class="disc">A condition that merely looks bad is not a cause. It has to survive correction for how many things we looked at — otherwise it is just the luckiest coincidence in the pile.</div>
+    </div>` : ''}
+
+    <button class="btn" onclick="loadAll()">REFRESH ALL</button>
+    <div class="rule" style="border-left-color:#333;color:#666">
+      app ${APP_V}${HB?` · brain ${HB}`:""}${HB && HB!==APP_V?` <b style="color:#ff6b6b">· this phone is
+      showing a cached old copy — close the app completely and open it again</b>`:""}<br>
+      MEXZEIN never places a trade. It has no order path, no balance, no keys.
+      It reads public market data and the broker's published payouts. Paper only.
+    </div>`;
 }
 
-def pocket_symbol(raw: str) -> str:
-    key = raw.strip().upper().replace(" ", "")
-    if key in SYMBOL_ALIASES:
-        cand = SYMBOL_ALIASES[key]
-        if cand in VALID_SYMBOLS:
-            return cand
-    if raw.strip() in VALID_SYMBOLS:
-        return raw.strip()
-    raise HTTPException(
-        status_code=400,
-        detail="Unknown asset '%s'. Use broker symbols like BTCUSD_otc, ETHUSD_otc, "
-               "SOL-USD_otc, DOGE_otc, LINK_otc, EURUSD_otc, XAUUSD_otc ..." % raw,
-    )
+/* ---------- PAYOUTS PAGE ---------- */
+function renderPayouts(){
+  const rows = Object.entries(PAY).sort((a,b)=>b[1]-a[1]);
+  if(!rows.length){ $("payoutBody").innerHTML = `<div class="err-box">No payout data yet.</div>`; return; }
+  const hi = rows.filter(r=>r[1]>=90).length;
+  const tested = rows.filter(([k,v])=>v>=90 && isScanned(k));
+  $("payoutBody").innerHTML = `
+    <div class="hero">
+      <div class="k">LIVE BROKER PAYOUTS · MEASURED ASSETS ONLY</div>
+      <div class="v ${tested.length?'good':'warn'}">${tested.length}<span style="font-size:17px;color:var(--grey)"> of ${rows.length}</span></div>
+      <div class="s">assets we have a measured rule on. ${hi} pay 90%+ right now —
+        <b>high payout is necessary, not sufficient</b>, so the rest are listed as
+        unexamined, never as tradable.</div>
+    </div>
+    <div class="card">
+      <h2><span class="bar"></span>ASSETS WITH A RESULT</h2>
+      ${tested.length ? tested.map(([k,v])=>`<div class="row">
+            <span class="sym">${esc(symShort(k))}</span>
+            <span class="pay hi">${v.toFixed(0)}%</span>
+            <span class="needs">needs ${be(v).toFixed(2)}%</span>
+            <span class="chip ${isOtcCrypto(k)?"no":"na"}">${isOtcCrypto(k)?"TESTED · NO EDGE YET":"NOT TESTED"}</span>
+          </div>`).join("")
+        : `<div class="rule" style="margin:0"><b>None.</b> Every asset below pays, and not one
+             of them has a rule that has cleared 52.08% on it. That is the honest state of
+             this project today.</div>`}
+    </div>
+    <div class="card">
+      <h2><span class="bar"></span>THE WHOLE BOARD (PAYOUT ONLY)</h2>
+      <div style="font-size:9.5px;letter-spacing:1.6px;color:var(--grey);margin:2px 0 4px">OTC CRYPTO — RECOGNISED, NOT MEASURED</div>
+      ${(() => {
+        const mine = rows.filter(([k,v])=>isOtcCrypto(k) && v<90);
+        return mine.length ? mine.map(([k,v])=>`<div class="row">
+            <span class="sym">${esc(symShort(k))}</span>
+            <span class="pay ${v>=75?"mid":"lo"}">${v.toFixed(0)}%</span>
+            <span class="needs">needs ${be(v).toFixed(2)}%</span>
+            <span class="chip no">PAYS TOO LITTLE</span>
+          </div>`).join("") : `<div class="rule" style="margin:0">nothing to show</div>`;
+      })()}
+      <div style="font-size:9.5px;letter-spacing:1.6px;color:var(--grey);margin:16px 0 4px">OTHER OTC — PAYS, BUT NO MEASURED RULE</div>
+      ${(() => {
+        const others = rows.filter(([k,v])=>!isOtcCrypto(k));
+        return others.slice(0,12).map(([k,v])=>`<div class="row">
+            <span class="sym">${esc(symShort(k))}</span>
+            <span class="pay ${v>=90?"hi":v>=75?"mid":"lo"}">${v.toFixed(0)}%</span>
+            <span class="needs">needs ${be(v).toFixed(2)}%</span>
+            <span class="chip na">NOT TESTED</span>
+          </div>`).join("") + (others.length>12?`<div class="needs" style="text-align:left;padding-top:8px">+ ${others.length-12} more</div>`:"");
+      })()}
+      <div class="rule">These move constantly — LINK went 34%→92% in eleven days. Any payout written down once is a lie within hours.</div>
+      <div class="rule" style="border-left-color:var(--red)">
+        <b>TESTED</b> = a rule has actually been tested on that exact asset and the
+        result is shown. <b>The 320-cell scan does not count:</b> it ran on Binance
+        spot symbols, and every live OTC instrument here is a different series.<br>
+        <b>NOT TESTED</b> = never examined. <b>This is not a recommendation.</b>
+        An untested asset can only enter play through a test that is frozen
+        <b>before</b> its data is looked at.
+      </div>
+    </div>
+    <button class="btn" onclick="loadPayouts(true)">RE-HARVEST FROM BROKER</button>`;
+}
 
-# ---------- helpers ----------
-def _new_client():
-    _patch_library_assets()
-    from pocketoptionapi_async import AsyncPocketOptionClient
-    return AsyncPocketOptionClient(
-        POCKET_SSID, is_demo=IS_DEMO, uid=POCKET_UID,
-        persistent_connection=False, auto_reconnect=False, enable_logging=False,
-    )
+/* ---------- FORWARD PAGE ---------- */
+function renderForward(){
+  if(!FWD){ $("fwdBody").innerHTML=`<div class="err-box">Forward test unreachable.</div>`; return; }
+  const t = FWD.tally;
+  const cells = Object.entries(FWD.by_cell||{});
+  const D = DXDATA;
 
-def _ws_connect_kwargs():
-    try:
-        from websockets.legacy.client import connect as _ws_connect
-        return _ws_connect, dict(extra_headers={"User-Agent": _UA},
-                                 origin="https://pocketoption.com")
-    except Exception:
-        import websockets as _w
-        return _w.connect, dict(additional_headers={"User-Agent": _UA},
-                                origin="https://pocketoption.com")
+  const worst = D && D.worst_conditions ? D.worst_conditions : [];
+  const best  = D && D.best_conditions  ? D.best_conditions  : [];
+  // the payout board is live and moves hourly - never hard-code 92 here again
+  const maxPay = Math.max(0, ...Object.values(PAY)) || 92;
 
-_AUTH_URI = "wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket"
+  const dxCard = (x, cls) => `
+    <div class="dx ${cls}">
+      <div class="who">${esc(x.bucket)}</div>
+      <div>${x.win_pct.toFixed(2)}% over <b>${x.n}</b> bets —
+        <b>${x.delta_pp>0?'+':''}${x.delta_pp.toFixed(1)}pp</b> vs the rest
+        (${x.rest_win_pct.toFixed(1)}%)</div>
+      <div class="num">p = ${x.p.toFixed(4)}${x.fdr_significant?' · survives FDR':''}</div>
+    </div>`;
 
-def _auth_frame():
-    return ('42["auth",{"session":"%s","isDemo":1,"uid":%s,'
-            '"platform":9,"isFastHistory":true,"isOptimized":true}]'
-            % (POCKET_SSID, POCKET_UID))
+  $("fwdBody").innerHTML = `
+    ${(() => {
+      // ACCURACY is always measurable. It needs no payout history.
+      // The payout only decides whether that accuracy is PROFITABLE.
+      const raw = FWD.raw_reference || {};
+      const acc = raw.n ? raw.win_pct : (t.n ? t.win_pct : null);
+      const accN = raw.n || t.n || 0;
+      if (!accN || acc === null) {
+        return `<div class="hero"><div class="k">FORWARD TEST</div>
+          <div class="v warn" style="font-size:24px">NO BET GRADED YET</div>
+          <div class="s">The first 15m bar closes within 15 minutes. When it does, the
+            accuracy appears here — the app never leaves this slot empty and never
+            prints a dash in place of a measurement.</div></div>`;
+      }
+      // what payout would this accuracy need to break even?
+      const needPay = 100.0 / acc - 1.0;          // as a fraction -> percent
+      const needPayPct = needPay * 100;
+      const profit = needPayPct <= maxPay;
+      return `
+      <div class="hero">
+        <div class="k">ACCURACY · ALL ${accN} GRADED BETS</div>
+        <div class="v ${acc >= FWD.bar.win_pct ? 'good' : 'warn'}">${acc.toFixed(2)}%</div>
+        <div class="s">The rule's hit rate. This needs <b>no</b> payout history —
+          it is simply how often the call was right.</div>
+      </div>
+      <div class="card">
+        <h2><span class="bar"></span>WHAT THAT ACCURACY IS WORTH</h2>
+        <div class="kv"><span class="l">Accuracy measured</span><span class="r">${acc.toFixed(2)}% over ${accN}</span></div>
+        <div class="kv"><span class="l">Break-even needs, at 92% payout</span><span class="r">52.08%</span></div>
+        <div class="kv"><span class="l">Payout required at this accuracy</span>
+          <span class="r" style="color:${profit?'var(--green)':'var(--red)'}">${needPayPct.toFixed(1)}%</span></div>
+        <div class="kv"><span class="l">Highest payout on the board right now</span><span class="r">${maxPay}%</span></div>
+        <div class="kv"><span class="l">Profitable?</span>
+          <span class="r" style="color:${profit?'var(--green)':'var(--red)'}">${profit?'YES':'NO'}</span></div>
+        <div class="rule" style="border-left-color:${profit?'var(--green)':'var(--red)'}">
+          ${profit
+            ? `At ${acc.toFixed(2)}% accuracy the broker would need to pay only ${needPayPct.toFixed(1)}% for this to profit — and ${maxPay}% is on the board right now.`
+            : `<b>At ${acc.toFixed(2)}% accuracy the broker would need to pay ${needPayPct.toFixed(0)}% just to break even.</b> The highest payout on the board is ${maxPay}%. So at this accuracy the rule loses money <b>at every payout on the board</b>.`}
+        </div>
+        <div class="disc">This is the honest headline. Accuracy is measurable today;
+          whether a bet was placed at a paying payout is a separate question, and
+          the official tally below tracks that.</div>
+      </div>
 
-async def _fetch_deals_snapshot(need_closed=True):
-    """Open a short raw connection and return {'opened': [...], 'closed': [...]}.
-    Used by /deals AND by the order-confirmation fallback.
-    need_closed=False returns as soon as the OPEN list arrives (fast poll)."""
-    import asyncio as _a, json as _j
-    _ws_connect, kw = _ws_connect_kwargs()
-    found = {"opened": [], "closed": []}
-    async with _ws_connect(_AUTH_URI, open_timeout=15, close_timeout=5, **kw) as ws:
-        await _a.wait_for(ws.recv(), 15)
-        await ws.send("40")
-        await _a.wait_for(ws.recv(), 15)
-        await ws.send(_auth_frame())
-        last = None
-        deadline = _a.get_event_loop().time() + 14
-        while _a.get_event_loop().time() < deadline:
-            try:
-                msg = await _a.wait_for(ws.recv(),
-                                        deadline - _a.get_event_loop().time())
-            except _a.TimeoutError:
-                break
-            s = msg if isinstance(msg, str) else msg.decode("utf-8", "replace")
-            if s == "2":
-                await ws.send("3")
-                continue
-            if "updateOpenedDeals" in s:
-                last = "opened"
-                continue
-            if "updateClosedDeals" in s:
-                last = "closed"
-                continue
-            if s.startswith("[["):
-                # updateAssets binary blob (full asset table) -> harvest live payouts
-                try:
-                    for _r in _j.loads(s):
-                        if isinstance(_r, list) and len(_r) > 6 and isinstance(_r[1], str):
-                            try:
-                                PAYOUT_CACHE[_r[1]] = float(_r[5])
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
-                continue
+      ${FWD.instrument ? `
+      <div class="card">
+        <h2><span class="bar"></span>WHAT THIS NUMBER IS MEASURED ON</h2>
+        <div class="kv"><span class="l">Graded on</span><span class="r" style="font-size:9.5px;text-align:right;max-width:62%">${esc(FWD.instrument.graded_on)}</span></div>
+        <div class="kv"><span class="l">Priced with</span><span class="r" style="font-size:9.5px;text-align:right;max-width:62%">${esc(FWD.instrument.priced_with)}</span></div>
+        ${FWD.instrument.identity_check && FWD.instrument.identity_check.status === "MEASURED" ? `
+        <div class="kv"><span class="l">Direction agreement, spot vs OTC</span>
+          <span class="r" style="color:${FWD.instrument.identity_check.direction_agreement_pct>=90?'var(--green)':'var(--amber)'}">${FWD.instrument.identity_check.direction_agreement_pct}% over ${FWD.instrument.identity_check.overlap_candles} candles</span></div>` : `
+        <div class="kv"><span class="l">Direction agreement, spot vs OTC</span>
+          <span class="r" style="color:var(--amber)">not measurable right now</span></div>`}
+        <div class="rule" style="border-left-color:var(--red)">
+          <b>These are two different instruments.</b> ${esc(FWD.instrument.why_not_graded_on_otc)}
+          ${esc(FWD.instrument.what_this_means)}
+        </div>
+      </div>` : ""}
 
-            if s.startswith('[{"id"') and last:
-                try:
-                    found[last] = _j.loads(s)
-                except Exception:
-                    pass
-                last = None
-            if found["closed"] or (found["opened"] and not need_closed):
-                break
-    return found
+      ${FWD.weighting ? `
+      <div class="card">
+        <h2><span class="bar"></span>HOW THE SIX CELLS ARE WEIGHTED</h2>
+        <div class="kv"><span class="l">Cells contributing</span><span class="r">${FWD.weighting.cells_contributing}</span></div>
+        <div class="kv"><span class="l">Bets per cell</span><span class="r">${FWD.weighting.depth_after_equal_weighting}</span></div>
+        <div class="rule">${esc(FWD.weighting.why)}</div>
+      </div>` : ""}
 
-# ---------- endpoints ----------
-# ==== v7.1 — THE PAYOUT PROBE DOOR (read-only) ====
-PAYOUT_LIVE_TS = {"at": 0.0}          # epoch of the last successful harvest
+      <div class="card">
+        <h2><span class="bar"></span>OFFICIAL PRICED TALLY</h2>
+        <div class="kv"><span class="l">Priced &amp; counted</span><span class="r">${t.n} of 500</span></div>
+        <div class="kv"><span class="l">Graded but unpriced</span><span class="r" style="color:var(--amber)">${t.unpriced||0}</span></div>
+        <div class="kv"><span class="l">Below the 90% payout floor</span><span class="r" style="color:var(--amber)">${t.below_floor||0}</span></div>
+        <div class="rule" style="border-left-color:#555">
+          A bet enters this tally only once we recorded the payout <b>at the moment
+          it was placed</b>. Payout recording began at v7.5, so earlier bets can
+          never be counted — and we will not invent a payout for them.
+        </div>
+      </div>`;
+    })()}
 
+    ${FWD.tally && FWD.raw_reference ? `
+    <div class="card">
+      <h2><span class="bar"></span>REFERENCE LINE</h2>
+      <div class="rule" style="margin-top:0;border-left-color:#555">
+        Every graded bet, payout filter ignored: <b>${FWD.raw_reference.win_pct}%</b>
+        over ${FWD.raw_reference.n} bets.<br>
+        <span style="color:#777">${esc(FWD.raw_reference.why_it_is_not_official)}</span>
+      </div>
+    </div>` : ''}
 
-async def _harvest_payouts(timeout_s: float = 14.0):
-    """Open ONE short authenticated socket and harvest the broker's asset table.
-    Returns (payouts_dict, raw_frames_seen). Never places, cancels or settles."""
-    import asyncio as _a, json as _j
-    _ws_connect, kw = _ws_connect_kwargs()
-    found: dict = {}
-    frames = 0
-    async with _ws_connect(_AUTH_URI, open_timeout=15, close_timeout=5, **kw) as ws:
-        await _a.wait_for(ws.recv(), 15)          # 0{sid}
-        await ws.send("40")
-        await _a.wait_for(ws.recv(), 15)          # 40{sid}
-        await ws.send(_auth_frame())
-        deadline = _a.get_event_loop().time() + timeout_s
-        while _a.get_event_loop().time() < deadline:
-            try:
-                msg = await _a.wait_for(ws.recv(),
-                                        deadline - _a.get_event_loop().time())
-            except _a.TimeoutError:
-                break
-            s = msg if isinstance(msg, str) else msg.decode("utf-8", "replace")
-            if s == "2":                          # socket.io ping
-                await ws.send("3")
-                continue
-            if "successauth" in s:
-                frames += 1
-                continue
-            if s.startswith("[["):
-                # updateAssets blob: [_id, symbol, ?, ?, ?, payout, ...]
-                frames += 1
-                try:
-                    for _r in _j.loads(s):
-                        if isinstance(_r, list) and len(_r) > 6 and isinstance(_r[1], str):
-                            try:
-                                v = float(_r[5])
-                                if 0 < v <= 500:      # sanity: a payout percentage
-                                    found[_r[1]] = v
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
-                if len(found) > 40:               # got a real table, stop early
-                    break
-    return found, frames
+    ${D ? `
+    <div class="card">
+      <h2><span class="bar"></span>WHAT IS KILLING IT</h2>
+      ${worst.length ? worst.map(x=>dxCard(x,'bad')).join('') : '<div class="dx">Not enough bets to split yet.</div>'}
+    </div>
 
+    <div class="card">
+      <h2><span class="bar"></span>WHERE IT STILL WORKS</h2>
+      ${best.length ? best.map(x=>dxCard(x,'good')).join('') : '<div class="dx">Not enough bets to split yet.</div>'}
+    </div>
 
-@app.get("/payouts/history")
-async def payouts_history(auth=Depends(verify_secret)):
-    """Is the payout history actually durable in this deployment? Asked honestly."""
-    if PAYOUT_STORE is None:
-        return {"ok": False, "durable": False,
-                "error": globals().get("_PAYOUT_STORE_ERR", "store unavailable"),
-                "ram_only_rows": len(PAYOUT_HISTORY),
-                "note": "The durable store failed to initialise - history is RAM only."}
-    st = PAYOUT_STORE.status()
-    st["ok"] = True
-    st["ram_only_rows"] = len(PAYOUT_HISTORY)
-    return st
+    <div class="card">
+      <h2><span class="bar"></span>HOW MUCH OF THIS IS LUCK?</h2>
+      <div class="kv"><span class="l">Conditions examined</span><span class="r">${D.splits_examined}</span></div>
+      <div class="kv"><span class="l">Statistically tested</span><span class="r">${D.splits_tested}</span></div>
+      <div class="kv"><span class="l">False positives expected by chance</span><span class="r">${D.expected_false_positives}</span></div>
+      <div class="kv"><span class="l">Survive FDR correction</span><span class="r" style="color:${D.survivors.length?'var(--green)':'var(--amber)'}">${D.survivors.length}</span></div>
+      <div class="rule">${esc(D.headline)}</div>
+      <div class="disc">${esc(D.verdict)}</div>
+    </div>` : `<div class="err-box">Diagnosis engine unreachable — the forward number above is still real, it just has no explanation attached yet.</div>`}
 
+    ${T2 ? `
+    <div class="card">
+      <h2><span class="bar"></span>TEST TWO · THE FILTERED VARIANT</h2>
+      <div class="kv"><span class="l">Frozen at</span><span class="r">${T2.frozen_at.replace("T"," ").replace("+00:00","Z")}</span></div>
+      <div class="kv"><span class="l">Skips</span><span class="r" style="font-size:9.5px;text-align:right;max-width:60%">downtrends + London hours</span></div>
+      <div class="kv"><span class="l">Verdict</span><span class="r" style="color:var(--amber)">${T2.verdict}</span></div>
+      <div class="kv"><span class="l">Graded</span><span class="r">${T2.tally.n} of ${T2.kill_line.judge_at_n}</span></div>
+      <div class="kv"><span class="l">Accuracy so far</span><span class="r" style="color:${T2.tally.n&&T2.tally.win_pct>=T2.bar.win_pct?'var(--green)':'var(--amber)'}">${T2.tally.n?T2.tally.win_pct.toFixed(2)+"%":"no bets graded yet"}</span></div>
+      <div class="kv"><span class="l">Bar to beat</span><span class="r">${T2.bar.win_pct}%</span></div>
+      <div class="kv"><span class="l">Wilson 95% CI</span><span class="r">${T2.tally.n?T2.tally.ci_lo+"–"+T2.tally.ci_hi+"%":"computable after the first bet"}</span></div>
+      <div class="pbar"><i style="width:${Math.min(100,T2.tally.n/(T2.kill_line.judge_at_n/100))}%"></i></div>
+      <div class="rule">Same kill line as Test One. It was frozen <b>before any of its own data existed</b> — the two filters are the two weaknesses the diagnosis found. This is how the system learns: a new frozen test, not a quiet retune.</div>
+    </div>` : ''}
 
-@app.get("/payouts/live")
-async def payouts_live(refresh: int = 0, auth=Depends(verify_secret)):
-    """THE PAYOUT PROBE DOOR. Full broker payout table, cached 60s.
-    This is the number that decides whether ANY rule can be profitable:
-    breakeven = 1 / (1 + payout)."""
-    from datetime import datetime, timezone
-    import time as _t
-    age = _t.time() - PAYOUT_LIVE_TS["at"]
-    if refresh == 0 and PAYOUT_CACHE and age < 60:
-        return {"ok": True, "source": "cache", "cache_age_s": round(age, 1),
-                "count": len(PAYOUT_CACHE), "captured_at": PAYOUT_LIVE_TS["at"],
-                "payouts": {k: PAYOUT_CACHE[k] for k in sorted(PAYOUT_CACHE)}}
-    try:
-        found, frames = await _harvest_payouts()
-    except Exception as e:
-        raise HTTPException(status_code=502,
-                            detail="payout harvest failed: %s" % e)
-    if not found:
-        raise HTTPException(
-            status_code=503,
-            detail="broker sent no payout table on this connection "
-                   "(assets frame not seen). Session may be expired.")
-    # merge into the shared cache the order path already trusts
-    PAYOUT_CACHE.update(found)
-    PAYOUT_LIVE_TS["at"] = _t.time()
-    _record_payouts(found)          # v7.5: timestamped history for fair grading
-    return {
-        "ok": True, "source": "broker", "cache_age_s": 0.0,
-        "count": len(found), "frames_seen": frames,
-        "captured_at": PAYOUT_LIVE_TS["at"],
-        "captured_at_iso": datetime.now(timezone.utc).isoformat(),
-        "payouts": {k: found[k] for k in sorted(found)},
-        "breakeven_note": "breakeven_win_pct = 100 / (1 + payout/100)",
+    <div class="card">
+      <h2><span class="bar"></span>THE SIX FROZEN CELLS</h2>
+      ${cells.length ? cells.map(([k,v])=>`
+        <div class="row">
+          <span class="sym" style="width:auto;flex:1">${esc(k)}</span>
+          <span class="needs">${v.n} priced${v.flats?" · "+v.flats+" flat":""}</span>
+          <span class="chip ${v.n && v.win_pct>=FWD.bar.win_pct?"ok":"no"}">${v.n?v.win_pct.toFixed(2)+"%":"awaiting pricing"}</span>
+        </div>`).join('')
+      : `<div class="rule" style="margin:0">No cell has a <b>priced</b> bet yet. The diagnosis cards above are computed on every graded bet and are fully alive.</div>`}
+      ${FWD.weighting ? `<div class="rule" style="border-left-color:var(--amber)">Every cell contributes <b>${FWD.weighting.depth_after_equal_weighting}</b> bets — the depth of the shallowest cell. A young test therefore reports a smaller honest n instead of a large one dominated by whichever timeframe fills up first.</div>` : ""}
+    </div>
+
+    <div class="card">
+      <h2><span class="bar"></span>THE KILL LINE</h2>
+      <div class="rule" style="margin-top:0"><b>LIVES IF:</b> ${esc(FWD.kill_line.lives_if)}</div>
+      <div class="rule"><b>DIES IF:</b> ${esc(FWD.kill_line.dies_if)}</div>
+      <div class="rule" style="border-left-color:#444"><b>No rescue clause.</b> No subgroup may overturn the primary verdict. A condition found by the diagnosis must be pre-registered and proven on NEW data before it may influence a trade.</div>
+    </div>`;
+}
+
+/* ---------- DATA ---------- */
+async function loadPayouts(force){
+  try{
+    delete PAY.__loading;
+    const d = await get("/api/payouts"+(force?"?refresh=1":""));
+    const keep = {};
+    for(const [k,v] of Object.entries(d.payouts||{})){
+      if(/_otc$/.test(k) && !k.startsWith("#")) keep[k]=v;
     }
+    PAY = keep;
+    renderPayouts(); renderVerdict();
+  }catch(e){ $("payoutBody").innerHTML = `<div class="err-box">Payout harvest failed: ${esc(e.message)}</div>`; }
+}
+async function loadFwd(){
+  // three read-only calls: the score, WHY, and the filtered variant
+  const [f, d, t2] = await Promise.allSettled([
+    get("/api/forward?step=60"),
+    get("/api/explain?step=60"),
+    get("/api/test2?step=120")
+  ]);
+  if (f.status === "fulfilled") FWD = f.value;
+  if (d.status === "fulfilled") DXDATA = d.value;
+  if (t2.status === "fulfilled") T2 = t2.value;
+  if (f.status === "rejected" && d.status === "rejected") {
+    $("fwdBody").innerHTML = `<div class="err-box">Forward test unreachable: ${esc(f.reason.message)}</div>`;
+    return;
+  }
+  renderForward(); renderVerdict();
+}
+async function loadAll(){
+  dot("");
+  try{
+    const h = await get("/health").catch(()=>null);
+    if (h && h.version) HB = h.version;
+    await Promise.all([loadPayouts(false), loadFwd()]);
+    dot("on");
+  }
+  catch(e){ dot("err"); }
+}
 
+document.querySelectorAll(".tab").forEach(b=>{
+  b.onclick = ()=>{
+    document.querySelectorAll(".tab").forEach(x=>x.classList.remove("on"));
+    document.querySelectorAll(".page").forEach(x=>x.classList.remove("on"));
+    b.classList.add("on"); $("p-"+b.dataset.p).classList.add("on");
+    window.scrollTo({top:0,behavior:"smooth"});
+  };
+});
 
+/* ---------- SERVICE WORKER: makes the app installable + usable offline ---------- */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  });
+}
 
-# ============ v7.5 — PAYOUT HISTORY (so bets are priced when they were MADE) ==
-#  A bet placed at 03:00Z must be judged by the payout that was live at 03:00Z,
-#  not the one we happen to see when someone opens the app at 15:00Z. Without
-#  this, a payout collapse silently deletes honest wins from the record.
-#  Stored in RAM (Render free tier has no disk). That is enough: the grading
-#  window is hours, not months, and the ledger in git keeps the long record.
-# ============ P0-5: PAYOUT HISTORY NOW SURVIVES A RESTART ==================
-# The list below used to be the ONLY copy. Render wipes RAM on every restart,
-# and the measured consequence was 0 priced bets / 192 unpriced on 29 Nov -
-# the official tally could never reach its judge point because the evidence
-# kept evaporating. The record is now appended to disk by DurablePayoutStore.
-# If this deployment has no writable disk the store says so out loud
-# (`/payouts/history` reports durable=false) instead of silently degrading.
-# The deployable unit is ONE file, so the store is embedded rather than
-# imported. Importing from ../engine would work in this workspace and fail on
-# Render - and a silent import failure would put the history back in RAM, which
-# is the exact fault P0-5 exists to remove.
-class DurablePayoutStore:
-    """Append-only JSON-lines payout history. Survives a restart if a disk exists.
+/* ---------- INSTALL PROMPT ---------- */
+let deferredPrompt = null;
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches
+                          || window.navigator.standalone === true;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+const dismissed = () => localStorage.getItem('mz_install_dismissed') === '1';
 
-    No database: the free tier has no persistent disk either, so a real store is
-    the P2 fix. A file is strictly better than RAM, and if there is no writable
-    disk the store SAYS SO instead of silently degrading."""
+function showInstall(t) {
+  if (isStandalone() || dismissed()) return;
+  if (t) $("ibSub").textContent = t;
+  $("installBar").classList.add("show");
+}
 
-    LINE_CAP = 40000
-    DEDUPE_S = 60.0
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredPrompt = e;
+  showInstall(null);
+});
 
-    def __init__(self, path=None, legacy_path=None, max_rows=None):
-        import os as _os, pathlib as _pl
-        self.path = _pl.Path(path or _os.getenv(
-            "PAYOUT_HISTORY_PATH", "payout_history.jsonl"))
-        self.legacy_path = _pl.Path(legacy_path) if legacy_path else None
-        self.max_rows = max_rows or self.LINE_CAP
-        self._lock = __import__("threading").Lock()
-        self.rows = []
-        self.loaded = 0
-        self.skipped_bad_lines = 0
-        self.migrated_from_legacy = 0
-        self.writable = False
-        self.last_error = None
-        self._load()
+$("ibGo").onclick = async () => {
+  if (deferredPrompt) {
+    deferredPrompt.prompt();
+    const r = await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    if (r.outcome === 'accepted') $("installBar").classList.remove("show");
+  } else if (isIOS()) {
+    $("iosSteps").classList.toggle("show");
+  } else {
+    $("ibSub").textContent = "Open your browser menu ⋮ and choose 'Install app' or 'Add to Home screen'.";
+  }
+};
+$("ibNo").onclick = () => {
+  localStorage.setItem('mz_install_dismissed','1');
+  $("installBar").classList.remove("show");
+};
+window.addEventListener('appinstalled', () => {
+  $("installBar").classList.remove("show");
+  localStorage.setItem('mz_install_dismissed','1');
+});
 
-    def _load(self):
-        import json as _j
-        if self.path.exists():
-            try:
-                with self.path.open("r", encoding="utf-8") as fh:
-                    for line in fh:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            o = _j.loads(line)
-                            self.rows.append((float(o["ts"]),
-                                              {k: float(v) for k, v in o["payouts"].items()}))
-                        except Exception:
-                            self.skipped_bad_lines += 1
-                self.rows.sort(key=lambda r: r[0])
-                self.loaded = len(self.rows)
-            except Exception as e:
-                self.last_error = "load failed: %r" % e
-        self.writable = self._probe_writable()
+// iOS never fires beforeinstallprompt, so show the banner after a short delay
+if (isIOS() && !isStandalone()) setTimeout(()=>showInstall("On iPhone: tap Share, then Add to Home Screen."), 2600);
 
-    def _probe_writable(self):
-        try:
-            if str(self.path.parent) not in ("", "."):
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8"):
-                pass
-            return True
-        except Exception as e:
-            self.last_error = "not writable: %r" % e
-            return False
+/* ---------- deep links: /?tab=payouts opens that tab ---------- */
+const wanted = new URLSearchParams(location.search).get('tab');
+if (wanted) {
+  const b = document.querySelector('.tab[data-p="'+wanted+'"]');
+  if (b) setTimeout(()=>b.click(), 60);
+}
 
-    def record(self, table, ts=None, dedupe_s=None):
-        import json as _j, time as _t
-        if not table:
-            return False
-        ts = float(ts if ts is not None else _t.time())
-        d = self.DEDUPE_S if dedupe_s is None else dedupe_s
-        with self._lock:
-            if self.rows and ts - self.rows[-1][0] < d:
-                return False
-            row = (ts, {k: float(v) for k, v in table.items()})
-            self.rows.append(row)
-            if len(self.rows) > self.max_rows:
-                self.rows = self.rows[-self.max_rows:]
-            if self.writable:
-                try:
-                    with self.path.open("a", encoding="utf-8") as fh:
-                        fh.write(_j.dumps({"ts": row[0], "payouts": row[1]}) + "\n")
-                except Exception as e:
-                    self.writable = False
-                    self.last_error = "append failed: %r" % e
-            # P0-6 second sink: the off-box copy of record. Wrapped so a
-            # database problem can NEVER break a payout harvest.
-            try:
-                if "PG_SINK" in globals() and PG_SINK.enabled:
-                    PG_SINK.record_payouts(row[1], ts=row[0])
-            except Exception:
-                pass
-            return True
-
-    def at(self, symbol, epoch_ts, tolerance_s=7200):
-        best = best_d = None
-        for ts, table in self.rows:
-            if symbol in table:
-                d = abs(ts - epoch_ts)
-                if best_d is None or d < best_d:
-                    best, best_d = table[symbol], d
-        return best if (best_d is not None and best_d <= tolerance_s) else None
-
-    def status(self):
-        span = (self.rows[0][0], self.rows[-1][0]) if self.rows else (None, None)
-        return {
-            "backend": "jsonl_file" if self.writable else "memory_only",
-            "path": str(self.path),
-            "durable": bool(self.writable),
-            "snapshots_loaded_at_boot": self.loaded,
-            "snapshots_in_memory": len(self.rows),
-            "skipped_bad_lines": self.skipped_bad_lines,
-            "oldest_snapshot": span[0], "newest_snapshot": span[1],
-            "last_error": self.last_error,
-            "note": ("jsonl_file = appended to disk and reloaded on boot."
-                     if self.writable else
-                     "memory_only = this deployment has no writable disk, so a "
-                     "restart still loses the history and the priced tally will "
-                     "reset. A real database is the P2 fix; this is not it."),
-        }
-
-
-PAYOUT_STORE = DurablePayoutStore()
-
-# ============ P0-6: POSTGRESQL COPY OF RECORD (NEON FREE) ==================
-# The JSONL store above is the LOCAL notepad. This is the off-box warehouse.
-# On Render's free tier the local disk dies with the container, so the JSONL
-# file cannot be the only copy of a research record. PostgreSQL is.
-#
-# The store is embedded for the same reason the payout store is: the deployable
-# unit is ONE file, and an import that works here but fails on Render would put
-# the record back on a disk that evaporates. If psycopg2 is missing, or
-# DATABASE_URL is unset, or the database is down, the bridge behaves EXACTLY as
-# it did before: JSONL local, and it says so out loud. No crash, ever.
-try:
-    import psycopg2 as _pg2  # noqa: F401
-    _PG_DRIVER = True
-except Exception:
-    _PG_DRIVER = False
-
-PG_STATUS = {"configured": False, "driver": _PG_DRIVER, "reachable": False,
-             "backend": "not_configured", "durable": False,
-             "outbox_pending": 0, "last_error": None, "stats": {}}
-
-
-def _pg_redact(dsn):
-    import re as _re
-    if not dsn:
-        return None
-    out = _re.sub(r"(postgres(?:ql)?://[^:/@]+):[^@]*@", r"\1:***@", str(dsn))
-    return _re.sub(r"(\?|&)(password|sslpassword)=[^&]*", r"\1\2=***", out)
-
-
-def _pg_public(dsn):
-    import re as _re
-    if not dsn:
-        return {"configured": False}
-    m = _re.match(r"postgres(?:ql)?://(?:[^@]*@)?([^:/?]+)(?::(\d+))?/([^?]+)", str(dsn))
-    if not m:
-        return {"configured": True, "host": "<unparsed>", "database": "<unparsed>"}
-    return {"configured": True, "host": m.group(1), "port": m.group(2) or "5432",
-            "database": m.group(3),
-            "tls": ("sslmode=require" in str(dsn)
-                    or m.group(1) not in ("127.0.0.1", "localhost")),
-            "redacted": _pg_redact(dsn)}
-
-
-class PgSink:
-    """Best-effort PostgreSQL sink. NEVER raises into a request path."""
-
-    SCHEMA = """
-CREATE TABLE IF NOT EXISTS schema_version (
-    id INT PRIMARY KEY, version INT NOT NULL,
-    applied_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS payout_snapshots (
-    id BIGSERIAL PRIMARY KEY, taken_at TIMESTAMPTZ NOT NULL,
-    source TEXT NOT NULL, symbol_count INT NOT NULL,
-    UNIQUE (taken_at, source));
-CREATE TABLE IF NOT EXISTS payout_quotes (
-    snapshot_id BIGINT NOT NULL REFERENCES payout_snapshots(id) ON DELETE CASCADE,
-    symbol TEXT NOT NULL, payout_pct NUMERIC(8,3) NOT NULL,
-    PRIMARY KEY (snapshot_id, symbol));
-CREATE INDEX IF NOT EXISTS idx_quotes_symbol ON payout_quotes (symbol);
-CREATE TABLE IF NOT EXISTS forward_observations (
-    id BIGSERIAL PRIMARY KEY, experiment_id TEXT NOT NULL,
-    instrument TEXT NOT NULL, data_source TEXT NOT NULL, timeframe TEXT NOT NULL,
-    observation_ts TIMESTAMPTZ NOT NULL, entry_reference TEXT NOT NULL,
-    evaluation_result TEXT NOT NULL, market_data JSONB NOT NULL DEFAULT '{}'::jsonb,
-    payout_pct NUMERIC(8,3), counted BOOLEAN NOT NULL DEFAULT TRUE,
-    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(), graded_at TIMESTAMPTZ,
-    UNIQUE (experiment_id, instrument, timeframe, observation_ts));
-ALTER TABLE forward_observations ADD COLUMN IF NOT EXISTS graded_at TIMESTAMPTZ;
-CREATE INDEX IF NOT EXISTS idx_obs_experiment ON forward_observations (experiment_id);
-CREATE TABLE IF NOT EXISTS experiment_registry (
-    experiment_id TEXT PRIMARY KEY, prereg_path TEXT NOT NULL,
-    prereg_md5 TEXT NOT NULL, frozen_at TIMESTAMPTZ NOT NULL, rule TEXT,
-    kill_line JSONB, status TEXT NOT NULL, retired_on DATE, retired_reason TEXT,
-    superseded_by TEXT, results_preserved BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS audit_events (
-    id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    kind TEXT NOT NULL, detail JSONB);
-CREATE INDEX IF NOT EXISTS idx_audit_kind ON audit_events (kind);
-CREATE OR REPLACE FUNCTION mexzein_forbid_delete() RETURNS trigger AS $$
-BEGIN RAISE EXCEPTION 'DELETE is forbidden on %: MEXZEIN preserves every experiment', TG_TABLE_NAME; END;
-$$ LANGUAGE plpgsql;
-DROP TRIGGER IF EXISTS no_delete_observations ON forward_observations;
-CREATE TRIGGER no_delete_observations BEFORE DELETE ON forward_observations
-    FOR EACH ROW EXECUTE FUNCTION mexzein_forbid_delete();
-DROP TRIGGER IF EXISTS no_delete_experiments ON experiment_registry;
-CREATE TRIGGER no_delete_experiments BEFORE DELETE ON experiment_registry
-    FOR EACH ROW EXECUTE FUNCTION mexzein_forbid_delete();
+loadAll();
+setInterval(()=>{ loadFwd(); }, 60000);
+</script>
+</body>
+</html>
 """
 
-    def __init__(self):
-        import os as _os
-        self.dsn = _os.getenv("DATABASE_URL")
-        self.enabled = bool(self.dsn) and _PG_DRIVER
-        # RLock, not Lock: ping()/tally() acquire the lock and then call
-        # _conn_ok(), which acquires it again. A plain Lock deadlocks the
-        # import of the whole module — found by dumping a stuck traceback.
-        self._lock = __import__("threading").RLock()
-        self._conn = None
-        self.outbox = []
-        self.stats = {"writes_ok": 0, "writes_queued": 0, "writes_flushed": 0,
-                      "errors": 0, "dedupe_hits": 0}
-        self.last_error = None
-        self.schema_ready = False
-        if self.enabled:
-            self._init()
-
-    def _connect(self):
-        try:
-            import psycopg2 as _p
-            c = _p.connect(self.dsn, connect_timeout=10, client_encoding="UTF8")
-            c.autocommit = False
-            self._conn = c
-            self._conn_at = time.time()
-            return c
-        except Exception as e:
-            self.last_error = _pg_redact(repr(e))[:300]
-            self.stats["errors"] += 1
-            self._conn = None
-            return None
-
-    # A pooled Neon connection is silently dropped when left idle. The Python
-    # object still looks open (conn.closed == 0), so the next query fails with
-    # "SSL connection has been closed unexpectedly" even though NOTHING is wrong
-    # with the database. Before reusing a connection that has been sitting idle,
-    # poke it once. If the poke fails, reconnect. One round-trip, only when the
-    # connection is old - hot paths are unaffected.
-    STALE_AFTER_S = 20.0
-
-    def _conn_ok(self):
-        with self._lock:
-            if not self.enabled:
-                return None
-            if self._conn is not None and getattr(self._conn, "closed", 0) == 0:
-                idle = time.time() - getattr(self, "_conn_at", 0.0)
-                if idle < self.STALE_AFTER_S:
-                    return self._conn
-                try:
-                    with self._conn.cursor() as _c:
-                        _c.execute("SELECT 1")
-                        _c.fetchone()
-                    self._conn.commit()
-                    self._conn_at = time.time()
-                    return self._conn
-                except Exception:
-                    # stale: drop it and open a fresh one
-                    try:
-                        self._conn.close()
-                    except Exception:
-                        pass
-                    self._conn = None
-                    self.stats["reconnects"] = self.stats.get("reconnects", 0) + 1
-                    self._conn_at = 0.0
-                    # fall through and reconnect NOW. Returning _connect() here is
-                    # not enough on its own: the caller must receive a LIVE
-                    # connection, not a half-recovered state.
-                    c = self._connect()
-                    if c is not None:
-                        return c
-                    return None
-            return self._connect()
-
-    def _init(self):
-        c = self._conn_ok()
-        if c is None:
-            return False
-        try:
-            with c.cursor() as cur:
-                cur.execute(self.SCHEMA)
-                cur.execute("INSERT INTO schema_version (id, version) VALUES (1, 1) "
-                            "ON CONFLICT (id) DO UPDATE SET version = 1")
-            c.commit()
-            self.schema_ready = True
-            return True
-        except Exception as e:
-            c.rollback()
-            self.last_error = _pg_redact(repr(e))[:300]
-            self.stats["errors"] += 1
-            return False
-
-    def _exec(self, fn, *a):
-        with self._lock:
-            c = self._conn_ok()
-            if c is None:
-                if len(self.outbox) < 5000:
-                    self.outbox.append((fn, a))
-                    self.stats["writes_queued"] += 1
-                return False
-            try:
-                with c.cursor() as cur:
-                    r = fn(cur, *a)
-                c.commit()
-                self.stats["writes_ok"] += 1
-                self._flush_locked()
-                return r if r is not None else True
-            except Exception as e:
-                try:
-                    c.rollback()
-                except Exception:
-                    self._conn = None
-                self.last_error = _pg_redact(repr(e))[:300]
-                self.stats["errors"] += 1
-                if len(self.outbox) < 5000:
-                    self.outbox.append((fn, a))
-                    self.stats["writes_queued"] += 1
-                return False
-
-    def _flush_locked(self):
-        if not self.outbox:
-            return 0
-        pending, self.outbox = self.outbox, []
-        ok = 0
-        for fn, a in pending:
-            try:
-                with self._conn.cursor() as cur:
-                    fn(cur, *a)
-                self._conn.commit()
-                ok += 1
-            except Exception:
-                try:
-                    self._conn.rollback()
-                except Exception:
-                    self._conn = None
-                self.outbox.append((fn, a))
-        self.stats["writes_flushed"] += ok
-        return ok
-
-    # ---- writes -----------------------------------------------------------
-    def record_payouts(self, table, ts=None, source="broker_live"):
-        import time as _t
-        if not self.enabled or not table:
-            return False
-        ts = float(ts if ts is not None else _t.time())
-
-        def _fn(cur, table, ts, source):
-            cur.execute("INSERT INTO payout_snapshots (taken_at, source, symbol_count) "
-                        "VALUES (to_timestamp(%s), %s, %s) "
-                        "ON CONFLICT (taken_at, source) DO NOTHING RETURNING id",
-                        (ts, source, len(table)))
-            row = cur.fetchone()
-            if row is None:
-                return False
-            cur.executemany("INSERT INTO payout_quotes (snapshot_id, symbol, payout_pct) "
-                            "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-                            [(row[0], str(k), float(v)) for k, v in table.items()])
-            return True
-        return bool(self._exec(_fn, table, ts, source))
-
-    def record_observation(self, experiment_id, instrument, data_source, timeframe,
-                           observation_ts, entry_reference, evaluation_result,
-                           market_data=None, payout_pct=None, counted=True):
-        import json as _j
-        if not self.enabled:
-            return False
-        md = _j.dumps(market_data or {}, default=str)
-
-        def _fn(cur, *a):
-            cur.execute(
-                "INSERT INTO forward_observations (experiment_id, instrument, "
-                "data_source, timeframe, observation_ts, entry_reference, "
-                "evaluation_result, market_data, payout_pct, counted) "
-                "VALUES (%s,%s,%s,%s,to_timestamp(%s),%s,%s,%s::jsonb,%s,%s) "
-                "ON CONFLICT (experiment_id, instrument, timeframe, observation_ts) "
-                "DO NOTHING RETURNING id", a)
-            return cur.fetchone() is not None
-        return bool(self._exec(_fn, experiment_id, instrument, data_source, timeframe,
-                               float(observation_ts), entry_reference,
-                               evaluation_result, md, payout_pct, counted))
-
-    def record_experiment(self, experiment_id, prereg_path, prereg_md5, frozen_at,
-                          rule=None, kill_line=None, status="REGISTERED"):
-        import json as _j
-        if not self.enabled:
-            return False
-        kl = _j.dumps(kill_line or {})
-
-        def _fn(cur, *a):
-            cur.execute("INSERT INTO experiment_registry (experiment_id, prereg_path, "
-                        "prereg_md5, frozen_at, rule, kill_line, status) "
-                        "VALUES (%s,%s,%s,to_timestamp(%s),%s,%s::jsonb,%s) "
-                        "ON CONFLICT (experiment_id) DO NOTHING RETURNING experiment_id", a)
-            return cur.fetchone() is not None
-        return bool(self._exec(_fn, experiment_id, prereg_path, prereg_md5,
-                               float(frozen_at), rule, kl, status))
-
-    def tally(self, experiment_id):
-        if not self.enabled:
-            return None
-        with self._lock:
-            c = self._conn_ok()
-            if c is None:
-                return None
-            try:
-                with c.cursor() as cur:
-                    cur.execute(
-                        "SELECT count(*) FILTER (WHERE counted), "
-                        "count(*) FILTER (WHERE NOT counted), "
-                        "count(*) FILTER (WHERE evaluation_result='WIN' AND counted), "
-                        "count(*) FILTER (WHERE evaluation_result='LOSS' AND counted), "
-                        "count(*) FILTER (WHERE evaluation_result='FLAT' AND counted) "
-                        "FROM forward_observations WHERE experiment_id=%s", (experiment_id,))
-                    row = cur.fetchone()
-                c.commit()
-                return {"counted": row[0], "uncounted": row[1], "wins": row[2],
-                        "losses": row[3], "flats": row[4]}
-            except Exception as e:
-                self.last_error = _pg_redact(repr(e))[:300]
-                self.stats["errors"] += 1          # reads must not fail silently
-                try:
-                    c.rollback()
-                except Exception:
-                    self._conn = None
-                return None
-
-    def _ping_once(self):
-        with self._lock:
-            c = self._conn_ok()
-            if c is None:
-                return {"ok": False, "reachable": False, "error": self.last_error}
-            try:
-                with c.cursor() as cur:
-                    cur.execute("SELECT current_database(), version()")
-                    db, ver = cur.fetchone()
-                c.commit()
-                return {"ok": True, "reachable": True, "database": db,
-                        "server": str(ver).split(",")[0]}
-            except Exception as e:
-                self.last_error = _pg_redact(repr(e))[:300]
-                self.stats["errors"] += 1          # reads must not fail silently
-                try:
-                    c.rollback()
-                except Exception:
-                    self._conn = None
-                return {"ok": False, "reachable": False, "error": self.last_error}
-
-    def ping(self):
-        """Health must never report a healthy database as unreachable.
-
-        A stale pooled connection is a first-call problem, not a database
-        problem: one forced retry on a fresh connection tells the truth.
-        """
-        if not self.enabled:
-            return {"ok": False, "reachable": False, "reason": "not configured"}
-        first = self._ping_once()
-        if first.get("reachable"):
-            return first
-        # one retry with a brand-new connection before we call the DB down
-        with self._lock:
-            self._conn = None
-            self._conn_at = 0.0
-        second = self._ping_once()
-        if second.get("reachable"):
-            second["recovered_after_retry"] = True
-            return second
-        return first
-
-    def status(self):
-        p = self.ping()
-        return {"backend": ("postgresql" if p.get("reachable") else
-                            ("postgresql_unreachable" if self.enabled else "not_configured")),
-                "enabled": self.enabled, "driver": _PG_DRIVER,
-                "target": _pg_public(self.dsn), "schema_ready": self.schema_ready,
-                "server": p.get("server"), "database": p.get("database"),
-                "outbox_pending": len(self.outbox), "stats": dict(self.stats),
-                "last_error": self.last_error,
-                "durable": bool(p.get("reachable") and self.schema_ready)}
-
-
-PG_SINK = PgSink()
-try:
-    PG_STATUS = PG_SINK.status()
-except Exception as _e:
-    PG_STATUS = {"backend": "error", "last_error": _pg_redact(repr(_e))[:200]}
-
-
-
-
-PAYOUT_HISTORY = []          # kept for backwards compatibility / fast local reads
-PAYOUT_HISTORY_MAX = 3000    # ~ a few days of hourly harvests
-
-
-def _record_payouts(table):
-    """Snapshot the live payout table with a timestamp - to disk AND to RAM."""
-    import time as _t
-    if not table:
-        return
-    now = _t.time()
-    # do not record twice within 60s
-    if PAYOUT_HISTORY and now - PAYOUT_HISTORY[-1][0] < 60:
-        return
-    PAYOUT_HISTORY.append((now, dict(table)))
-    if len(PAYOUT_HISTORY) > PAYOUT_HISTORY_MAX:
-        del PAYOUT_HISTORY[:len(PAYOUT_HISTORY) - PAYOUT_HISTORY_MAX]
-    if PAYOUT_STORE is not None:
-        try:
-            PAYOUT_STORE.record(dict(table), ts=now)
-        except Exception:
-            pass
-
-
-def _payout_at(symbol, epoch_ts, tolerance_s=7200):
-    """The payout for `symbol` nearest to `epoch_ts`, or None if we never saw it.
-    None means UNKNOWN - it is never guessed, never carried forward.
-
-    Reads the DURABLE store first (which includes everything loaded from disk
-    at boot), so a restart no longer erases the ability to price old bets."""
-    if PAYOUT_STORE is not None:
-        try:
-            got = PAYOUT_STORE.at(symbol, epoch_ts, tolerance_s)
-            if got is not None:
-                return got
-        except Exception:
-            pass
-    best = None
-    best_d = None
-    for ts, table in PAYOUT_HISTORY:
-        if symbol in table:
-            d = abs(ts - epoch_ts)
-            if best_d is None or d < best_d:
-                best, best_d = table[symbol], d
-    if best_d is not None and best_d <= tolerance_s:
-        return best
-    return None
-
-
-# ================= v7.2 — THE FORWARD TEST DOOR (read-only) ==================
-#  FROZEN AT 2026-11-28T20:45:00Z. DO NOT EDIT AFTER THE FIRST FORWARD BAR.
-FWD_FREEZE_TS = 1795898700
-FWD_VERSION = "fwd-1.0"
-FWD_CELLS = [
-    {"asset": "BTCUSDT",  "tf": "15m", "rule": "REV2", "in_sample_win": 53.97},
-    {"asset": "SOLUSDT",  "tf": "15m", "rule": "REV2", "in_sample_win": 53.86},
-    {"asset": "DOGEUSDT", "tf": "4h",  "rule": "REV2", "in_sample_win": 53.73},
-    {"asset": "LTCUSDT",  "tf": "4h",  "rule": "REV3", "in_sample_win": 53.28},
-    {"asset": "LINKUSDT", "tf": "15m", "rule": "REV2", "in_sample_win": 52.81},
-    {"asset": "BNBUSDT",  "tf": "4h",  "rule": "REV3", "in_sample_win": 52.80},
-]
-FWD_MIN_PAYOUT = 90.0
-FWD_BAR_PAYOUT = 92.0
-FWD_BAR_WIN = 100.0 / (1.0 + FWD_BAR_PAYOUT / 100.0)
-FWD_N_FULL, FWD_N_EXTEND, FWD_LIVE_TARGET = 500, 1200, 53.5
-FWD_SKIP_GUARD_S = 90.0
-FWD_TF_S = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
-            "1h": 3600, "4h": 14400, "1d": 86400}
-FWD_API = "https://data-api.binance.vision/api/v3/klines"
-
-
-def _fwd_sgn(x):
-    return 1 if x > 0 else (-1 if x < 0 else 0)
-
-
-def _fwd_fetch(sym, tf, want=1200):
-    """Closed candles, with FAILOVER.
-
-    WHY THIS EXISTS (fault fixed 2026-11-29):
-    Binance's data-api returns HTTP 418 "I'm a teapot" to Render's shared
-    outbound IP - a datacenter IP ban. /fwd/score went 502 in production while
-    the exact same call worked from a residential IP. A research engine that
-    dies because one exchange dislikes its IP is not a research engine.
-
-    ORDER OF SOURCES:
-      1. OKX     - public, no key, and it tells us per-candle whether the candle
-                   is CONFIRMED CLOSED (field 8), which is stronger than inferring
-                   it from timestamps. Tried first.
-      2. Binance - kept as failover for when the ban lifts.
-      3. Kraken  - last resort.
-
-    Every source is normalised to {t,o,h,l,c,v} and every returned bar is fully
-    closed - an unclosed bar would mean grading the future.
-    """
-    import time as _t
-    per = FWD_TF_S[tf]
-    now = int(_t.time())
-    errors = []
-
-    # ---- 1. OKX --------------------------------------------------------------
-    try:
-        import urllib.request as _u
-        okx_bar = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m",
-                   "1h": "1H", "4h": "4H", "1d": "1D"}[tf]
-        inst = sym.replace("USDT", "-USDT")
-        rows, after = [], None
-        while len(rows) < want:
-            url = ("https://www.okx.com/api/v5/market/candles?instId=%s&bar=%s&limit=300"
-                   % (inst, okx_bar))
-            if after:
-                url += "&after=%d" % after
-            d = json.loads(_u.urlopen(url, timeout=30).read())
-            batch = d.get("data") or []
-            if not batch:
-                break
-            rows.extend(batch)
-            after = int(batch[-1][0])          # OKX pages BACKWARD from `after`
-            if len(batch) < 300:
-                break
-        # newest-first -> oldest-first, and keep only CONFIRMED-CLOSED bars
-        rows.sort(key=lambda r: int(r[0]))
-        bars = []
-        for r in rows:
-            if len(r) > 8 and str(r[8]) != "1":
-                continue                        # in-progress candle: never grade it
-            bars.append({"t": int(r[0]) // 1000, "o": float(r[1]), "h": float(r[2]),
-                         "l": float(r[3]), "c": float(r[4]), "v": float(r[5])})
-        bars = [b for b in bars if b["t"] + per <= now]
-        if len(bars) >= 50:
-            return bars[-want:]
-        errors.append("okx: only %d bars" % len(bars))
-    except Exception as e:
-        errors.append("okx: %r" % e)
-
-    # ---- 2. Binance ----------------------------------------------------------
-    try:
-        import urllib.request as _u
-        rows, end = [], None
-        while len(rows) < want:
-            need = min(1000, want - len(rows))
-            url = "https://data-api.binance.vision/api/v3/klines?symbol=%s&interval=%s&limit=%d" % (sym, tf, need)
-            if end:
-                url += "&endTime=%d" % end
-            batch = json.loads(_u.urlopen(url, timeout=30).read())
-            if not batch:
-                break
-            rows = batch + rows
-            end = batch[0][0] - 1
-            if len(batch) < need:
-                break
-        out = [{"t": int(r[0]) // 1000, "o": float(r[1]), "h": float(r[2]),
-                "l": float(r[3]), "c": float(r[4]), "v": float(r[5])} for r in rows]
-        out = [b for b in out if b["t"] + per <= now]
-        if len(out) >= 50:
-            return out[-want:]
-        errors.append("binance: only %d bars" % len(out))
-    except Exception as e:
-        errors.append("binance: %r" % e)
-
-    # ---- 3. Kraken -----------------------------------------------------------
-    try:
-        import urllib.request as _u
-        pair = {"BTC": "XBTUSD", "ETH": "ETHUSD", "SOL": "SOLUSD", "DOGE": "XDGUSD",
-                "LTC": "LTCUSD", "BNB": "BNBUSD", "LINK": "LINKUSD"}.get(
-                    sym.replace("USDT", ""), sym.replace("USDT", "") + "USD")
-        kr_tf = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240, "1d": 1440}[tf]
-        d = json.loads(_u.urlopen("https://api.kraken.com/0/public/OHLC?pair=%s&interval=%d"
-                                  % (pair, kr_tf), timeout=30).read())
-        res = d.get("result") or {}
-        key = [k for k in res if k != "last"]
-        if not key:
-            raise RuntimeError("no kraken rows")
-        raw = res[key[0]]
-        out = [{"t": int(r[0]), "o": float(r[1]), "h": float(r[2]),
-                "l": float(r[3]), "c": float(r[4]), "v": float(r[6])} for r in raw]
-        out.sort(key=lambda b: b["t"])
-        out = [b for b in out if b["t"] + per <= now]
-        if len(out) >= 50:
-            return out[-want:]
-        errors.append("kraken: only %d bars" % len(out))
-    except Exception as e:
-        errors.append("kraken: %r" % e)
-
-    raise RuntimeError("all sources failed for %s %s -> %s" % (sym, tf, "; ".join(errors)))
-
-
-def _fwd_grade(bars, i, n):
-    """Signal at the CLOSE of bar i, graded on bar i+1 - exactly the definition
-    in engine/scanner.py (MOMn = sgn(close[i]-open[i-n+1]); REVn = -MOMn;
-    hits() grades pred[i] against close[i+1]-open[i+1]). Audited to 0.26pp."""
-    j = i - n + 1
-    if j < 0 or i + 1 >= len(bars):
-        return None, 0
-    d = -_fwd_sgn(bars[i]["c"] - bars[j]["o"])
-    if d == 0:
-        return None, 0
-    o, c = bars[i + 1]["o"], bars[i + 1]["c"]
-    if c == o:
-        return "FLAT", d
-    return ("WIN" if (c > o) == (d > 0) else "LOSS"), d
-
-
-def _fwd_wilson(w, n, z=1.96):
-    if n == 0:
-        return 0.0, 0.0
-    import math as _m
-    p = w / n
-    d = 1 + z * z / n
-    c = p + z * z / (2 * n)
-    r = z * _m.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return 100 * (c - r) / d, 100 * (c + r) / d
-
-
-def _fwd_bootp(bits, reps=10000, seed=11):
-    """Politis-Romano stationary bootstrap, mean block 8, DIRECTIONAL against the
-    payout bar.
-
-    P0-3 FIX (29 Nov). The previous version resampled the OBSERVED series and
-    returned the share of resamples landing at or below the bar. Because a
-    bootstrap of the observed series reproduces the observed rate, that number
-    collapses to ~0 or ~1 and is not a p-value at all: a rule sitting 0.2pp
-    above a 52.08% bar scored p~0.00, and a rule exactly ON the bar scored ~0.5.
-    It answered "is the observed rate above the bar" with false certainty
-    instead of asking how surprising the observation would be if the rule were
-    only as good as the bar.
-
-    Correct construction, matching engine/stats.py:
-      1. impose the NULL rate (the bar) on the series, keeping its order and
-         run structure,
-      2. resample that null series with the same stationary block bootstrap,
-      3. p = share of null resamples that reach the observed rate.
-    One-sided, because a gate asks whether a rule BEATS the bar, never whether
-    it merely differs from it.
-    """
-    n = len(bits)
-    if n < 30:
-        return None
-    import random as _r
-    rng = _r.Random(seed)
-    bar = FWD_BAR_WIN / 100.0
-    obs = sum(bits) / n
-    null_series = _impose_rate(bits, bar)
-    hits = 0
-    for _ in range(reps):
-        s, k = 0.0, 0
-        while k < n:
-            L = min(n - k, max(1, int(rng.expovariate(1.0 / 8)) + 1))
-            st = rng.randrange(n)
-            for jj in range(L):
-                s += null_series[(st + jj) % n]
-                k += 1
-        if s / n >= obs:
-            hits += 1
-    return max(hits / reps, 1.0 / reps)
-
-
-def _impose_rate(bits, target):
-    """Re-centre a 0/1 series to `target` keeping order and length.
-
-    Wins in excess of the target are removed from the most isolated positions,
-    losses added at the most isolated gaps, so the short-range clustering the
-    block bootstrap exists to respect is disturbed as little as possible."""
-    n = len(bits)
-    want = int(round(target * n))
-    have = int(sum(bits))
-    if have == want:
-        return list(bits)
-    out = list(bits)
-    if have > want:
-        need = have - want
-        idxs = [i for i, b in enumerate(out) if b == 1]
-        scored = sorted(((min([abs(i - j) for j in idxs if j != i] or [n]), i)
-                         for i in idxs), reverse=True)
-        for _, i in scored[:need]:
-            out[i] = 0
-    else:
-        need = want - have
-        idxs = [i for i, b in enumerate(out) if b == 0]
-        scored = sorted(((min([abs(i - j) for j in idxs if j != i] or [n]), i)
-                         for i in idxs), reverse=True)
-        for _, i in scored[:need]:
-            out[i] = 1
-    return out
-
-
-async def _fwd_instrument_identity(sym_spot, sym_broker, tf, want=1200):
-    """How closely does the instrument we GRADE match the instrument we PRICE?
-
-    This exists because v7.0-v7.7 graded OKX/Binance SPOT candles and then
-    priced each bet with the broker's OTC payout. Those are not the same
-    contract. OTC history cannot be obtained: the broker returns only the last
-    ~100 candles and the client never sends end_time, so paging back to the
-    freeze is impossible. The honest repair is therefore not to pretend the two
-    are identical and not to silently replace one with the other, but to
-    MEASURE how far apart they are, publish it, and label the test exactly.
-
-    Returns the share of candles where the sign of the close-to-close change
-    agrees between the two series (aligned on timestamp), or None if the OTC
-    sample is too small to say anything.
-    """
-    try:
-        spot = await asyncio.to_thread(_fwd_fetch, sym_spot, tf, min(200, want))
-    except Exception as e:
-        return {"status": "UNAVAILABLE", "error": "spot fetch: %s" % str(e)[:140]}
-    try:
-        otc = await _otc_fetch(sym_broker, tf, 100)
-    except Exception as e:
-        return {"status": "UNAVAILABLE", "error": "otc fetch: %s" % str(e)[:140]}
-    per = FWD_TF_S[tf]
-    # only CLOSED candles from the OTC pull
-    import time as _t
-    now = int(_t.time())
-    otc = [b for b in otc if b["t"] + per <= now]
-    if len(otc) < 20 or len(spot) < 20:
-        return {"status": "TOO_FEW_CANDLES",
-                "spot_n": len(spot), "otc_n": len(otc)}
-    s_by_t = {b["t"]: b for b in spot}
-    pairs = []
-    for i in range(1, len(otc)):
-        t0, t1 = otc[i - 1]["t"], otc[i]["t"]
-        if t0 in s_by_t and t1 in s_by_t:
-            d_otc = otc[i]["c"] - otc[i - 1]["c"]
-            d_spt = s_by_t[t1]["c"] - s_by_t[t0]["c"]
-            if d_otc != 0 and d_spt != 0:
-                pairs.append(1 if (d_otc > 0) == (d_spt > 0) else 0)
-    if len(pairs) < 15:
-        return {"status": "TOO_FEW_OVERLAPS", "overlap": len(pairs)}
-    agree = 100.0 * sum(pairs) / len(pairs)
-
-    # VOLATILITY RATIO - the decisive number. Direction agreement alone is
-    # uninformative when one of the two series barely moves: two near-constant
-    # series "agree" or "disagree" on rounding noise. Measured on 29 Nov with
-    # live data, the broker's OTC 15m candles moved ~0.0015% per bar where spot
-    # moved ~0.147% - 125x apart on BTC, 280x on SOL. A win rate produced on the
-    # moving series cannot be carried over to the near-static one.
-    def _ret_sd(series):
-        rs = [100.0 * (series[i]["c"] - series[i - 1]["c"]) / series[i - 1]["c"]
-              for i in range(1, len(series)) if series[i - 1]["c"]]
-        if len(rs) < 10:
-            return None
-        m = sum(rs) / len(rs)
-        return (sum((x - m) ** 2 for x in rs) / len(rs)) ** 0.5
-    spot_in_window = [b for b in spot if otc[0]["t"] <= b["t"] <= otc[-1]["t"]]
-    sd_otc = _ret_sd(otc)
-    sd_spot = _ret_sd(spot_in_window if len(spot_in_window) > 12 else spot)
-    ratio = (sd_otc / sd_spot) if (sd_otc and sd_spot) else None
-    verdict = "INTERCHANGEABLE" if (agree >= 90 and ratio and ratio >= 0.7) else "NOT_INTERCHANGEABLE"
-    return {"status": "MEASURED",
-            "spot_asset": sym_spot, "broker_asset": sym_broker,
-            "tf": tf, "overlap_candles": len(pairs),
-            "direction_agreement_pct": round(agree, 2),
-            "otc_return_sd_pct": round(sd_otc, 5) if sd_otc else None,
-            "spot_return_sd_pct": round(sd_spot, 5) if sd_spot else None,
-            "volatility_ratio_otc_over_spot": round(ratio, 4) if ratio else None,
-            "verdict": verdict,
-            "interpretation": ("A win rate measured on one series only carries "
-                               "over to the other if the two move together. "
-                               "verdict INTERCHANGEABLE means >=90% direction "
-                               "agreement AND an OTC/spot volatility ratio of at "
-                               "least 0.7. NOT_INTERCHANGEABLE means the "
-                               "accuracy number is a SPOT number and must never "
-                               "be quoted as the broker's OTC accuracy.")}
-
-
-async def _otc_fetch(sym_broker, tf, count=100):
-    client = _new_client()
-    try:
-        await asyncio.wait_for(client.connect(), timeout=25)
-        rows = await asyncio.wait_for(client.get_candles(sym_broker, tf, count=count),
-                                      timeout=35)
-        out = []
-        for c in rows:
-            out.append({"t": int(c.timestamp.timestamp()), "o": float(c.open),
-                        "h": float(c.high), "l": float(c.low),
-                        "c": float(c.close), "v": float(c.volume or 0)})
-        out.sort(key=lambda b: b["t"])
-        return out
-    finally:
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
-
-
-# ============================================================================
-# TEST FOUR — test4-1.0 — THE INSTRUMENT-CORRECT FORWARD TEST
-# Pre-registration: engine/PREREG-T4.md (md5 352283dd6e54501ce38e779aa43671fa),
-# written and hashed BEFORE this code existed or any T4 data was examined.
-# Test One (fwd-1.0) is RETIRED here but NOT deleted: its constants, its book
-# computation and its endpoint are untouched, and it gains only a status label.
-# ============================================================================
-T4_VERSION = "test4-1.0"
-T4_FREEZE_TS = 1795988400              # 2026-11-29T21:40:00Z
-T4_SKIP_GUARD_S = 90.0
-T4_PERIOD = "1h"
-T4_PERIOD_S = 3600
-T4_UNIVERSE = ["BTCUSD_otc", "SOL-USD_otc", "DOGE_otc",
-               "LTCUSD_otc", "LINK_otc", "BNB-USD_otc"]
-T4_RULE = "REV1"
-T4_MIN_BARS = 24
-T4_BAR_PAYOUT = 92.0
-T4_BAR_WIN = 100.0 / (1.0 + T4_BAR_PAYOUT / 100.0)      # 52.08%
-T4_MIN_PAYOUT = 90.0
-T4_LIVE_TARGET = 53.5
-T4_N_JUDGE = 100
-T4_N_EXTEND = 300
-# the eligibility bar, exactly as written in PREREG-T4.md section 2
-T4_ELIG = {"min_overlap": 60, "min_direction_agreement": 90.0,
-           "min_volatility_ratio": 0.70}
-T4_STATUS = "RETIRED_INSTRUMENT_NOT_GRADEABLE"
-T4_RETIRE_REASON = (
-    "Test One graded exchange SPOT candles and priced bets with the broker's OTC "
-    "payout. Measured 2026-11-29: direction agreement 52.7% (BTC) and 46.2% "
-    "(SOL), OTC/spot volatility ratio 0.008 and 0.004. The two series are not "
-    "interchangeable, so a win rate from one cannot be carried to the other. "
-    "Retired by owner decision (Option C). Results are preserved and still "
-    "reproducible at /fwd/score.")
-T4_CACHE = {"at": 0.0, "data": None}
-
-
-def _t4_sd(series):
-    """Stdev of bar-to-bar % returns over [{t,o,h,l,c}]."""
-    rs = []
-    for i in range(1, len(series)):
-        prev = series[i - 1]["c"]
-        if prev:
-            rs.append(100.0 * (series[i]["c"] - prev) / prev)
-    if len(rs) < 10:
-        return None
-    m = sum(rs) / len(rs)
-    return (sum((x - m) ** 2 for x in rs) / len(rs)) ** 0.5
-
-
-def _t4_eligibility(otc_bars, spot_bars):
-    """Score one asset against the frozen eligibility bar. Pure function."""
-    spot_by_t = {b["t"]: b for b in spot_bars}
-    agree = total = 0
-    for i in range(1, len(otc_bars)):
-        t0, t1 = otc_bars[i - 1]["t"], otc_bars[i]["t"]
-        if t0 in spot_by_t and t1 in spot_by_t:
-            d_o = otc_bars[i]["c"] - otc_bars[i - 1]["c"]
-            d_s = spot_by_t[t1]["c"] - spot_by_t[t0]["c"]
-            if d_o and d_s:
-                total += 1
-                agree += 1 if (d_o > 0) == (d_s > 0) else 0
-    sd_o = _t4_sd(otc_bars)
-    sd_s = _t4_sd([b for b in spot_bars if otc_bars[0]["t"] <= b["t"] <= otc_bars[-1]["t"]]
-                  or spot_bars)
-    ratio = (sd_o / sd_s) if (sd_o and sd_s) else None
-    agreement = round(100.0 * agree / total, 2) if total else None
-    ok = (total >= T4_ELIG["min_overlap"]
-          and agreement is not None and agreement >= T4_ELIG["min_direction_agreement"]
-          and ratio is not None and ratio >= T4_ELIG["min_volatility_ratio"])
-    return {"overlap_candles": total, "direction_agreement_pct": agreement,
-            "volatility_ratio": round(ratio, 4) if ratio is not None else None,
-            "eligible": bool(ok)}
-
-
-async def _t4_build():
-    """Choose the instrument (frozen rule), then grade it. Read-only, paper only."""
-    import time as _t
-    now = int(_t.time())
-    errors = []
-    candidates = []
-    for sym in T4_UNIVERSE:
-        try:
-            otc = await _otc_fetch(sym, T4_PERIOD, 100)
-        except Exception as e:
-            errors.append("%s: %s" % (sym, str(e)[:90]))
-            candidates.append({"asset": sym, "status": "DATA_UNAVAILABLE",
-                               "eligibility": None})
-            continue
-        closed = [b for b in otc if b["t"] + T4_PERIOD_S <= now]
-        if len(closed) < T4_MIN_BARS:
-            candidates.append({"asset": sym, "status": "TOO_FEW_BARS",
-                               "bars": len(closed), "eligibility": None})
-            continue
-        try:
-            spot_sym = sym.replace("USD_otc", "USDT").replace("-USD_otc", "USDT")
-            spot_sym = {"DOGE_otc": "DOGEUSDT", "LINK_otc": "LINKUSDT"}.get(sym, spot_sym)
-            spot = await asyncio.to_thread(_fwd_fetch, spot_sym, T4_PERIOD, 200)
-        except Exception as e:
-            spot = []
-            errors.append("%s cross-check: %s" % (sym, str(e)[:90]))
-        elig = _t4_eligibility(closed, spot) if spot else {
-            "overlap_candles": 0, "direction_agreement_pct": None,
-            "volatility_ratio": None, "eligible": False}
-        candidates.append({"asset": sym, "status": "MEASURED",
-                           "bars": len(closed), "eligibility": elig,
-                           "bars_data": closed})
-    # ---- the frozen selection rule: most overlap, alphabetical tie-break -----
-    measured = [c for c in candidates if c["status"] == "MEASURED"]
-    chosen = None
-    if measured:
-        ranked = sorted(measured,
-                        key=lambda c: (-(c["eligibility"]["overlap_candles"] or 0),
-                                       c["asset"]))
-        chosen = ranked[0]
-
-    base = {
-        "ok": True, "version": T4_VERSION, "mode": "pre_registered_forward_test",
-        "paper_only": True, "never_fired": True, "test_id": "test4",
-        "prereg": {"path": "engine/PREREG-T4.md",
-                   "md5": "352283dd6e54501ce38e779aa43671fa",
-                   "frozen_at_ts": T4_FREEZE_TS},
-        "frozen_at": datetime.fromtimestamp(T4_FREEZE_TS, timezone.utc).isoformat(),
-        "bar": {"payout_pct": T4_BAR_PAYOUT, "win_pct": round(T4_BAR_WIN, 2),
-                "min_payout_counted": T4_MIN_PAYOUT},
-        "universe": T4_UNIVERSE, "period": T4_PERIOD, "rule": T4_RULE,
-        "eligibility_bar": T4_ELIG,
-        "candidates": [{k: v for k, v in c.items() if k != "bars_data"}
-                       for c in candidates],
-        "data_errors": errors,
-        "kill_line": {"judge_at_n": T4_N_JUDGE, "extend_to_n": T4_N_EXTEND,
-                      "lives_if": ">=%.1f%% AND boot p<0.05 AND CI-low > %.2f%%"
-                                  % (T4_LIVE_TARGET, T4_BAR_WIN),
-                      "dies_if": "<%.2f%% OR CI-low <= %.2f%% at n>=%d"
-                                 % (T4_BAR_WIN, T4_BAR_WIN, T4_N_JUDGE),
-                      "no_rescue_clause": True},
+MANIFEST_JSON = r"""{
+  "name": "MEXZEIN \u2014 Dream \u00b7 Plan \u00b7 Achieve",
+  "short_name": "MEXZEIN",
+  "description": "Payout-aware, multiple-testing-aware research engine. Never shows a signal it has not proven.",
+  "start_url": "/?src=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050505",
+  "theme_color": "#050505",
+  "categories": [
+    "finance",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/maskable-256.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
     }
-
-    if chosen is None or not chosen["eligibility"]["eligible"]:
-        base.update({
-            "status": "NO_ELIGIBLE_INSTRUMENT",
-            "verdict": "CANNOT_START",
-            "why": ("No asset in the universe met the eligibility bar frozen in "
-                    "PREREG-T4.md section 2 (>=60 overlapping candles, >=90% "
-                    "direction agreement, >=0.70 volatility ratio). The test "
-                    "stops rather than grading an instrument that cannot be "
-                    "verified. This is the pre-registered expected outcome, not "
-                    "a failure discovered afterwards."),
-            "tally": {"n": 0, "wins": 0, "losses": 0, "flats": 0,
-                      "win_pct": 0.0, "ci_lo": 0.0, "ci_hi": 0.0,
-                      "boot_p": None, "counted": 0, "unpriced": 0,
-                      "below_floor": 0},
-        })
-        return base
-
-    # ---- grade the chosen instrument, on its own candles ---------------------
-    bars = chosen["bars_data"]
-    graded = []
-    for i in range(len(bars) - 1):
-        if bars[i]["t"] + T4_PERIOD_S <= T4_FREEZE_TS + T4_SKIP_GUARD_S:
-            continue
-        body = bars[i]["c"] - bars[i]["o"]
-        if body == 0:
-            continue
-        direction = -1 if body > 0 else 1          # REV1
-        nxt = bars[i + 1]
-        mv = nxt["c"] - nxt["o"]
-        if mv == 0:
-            result = "FLAT"
-        else:
-            result = "WIN" if ((direction > 0) == (mv > 0)) else "LOSS"
-        graded.append({"asset": chosen["asset"], "signal_ts": bars[i]["t"],
-                       "dir": "UP" if direction > 0 else "DOWN",
-                       "result": result,
-                       "payout_at_bet": _payout_at(chosen["asset"],
-                                                   bars[i]["t"] + T4_PERIOD_S)})
-    counted, unpriced, below = [], 0, 0
-    for r in graded:
-        p = r["payout_at_bet"]
-        if p is None:
-            unpriced += 1
-        elif p >= T4_MIN_PAYOUT:
-            counted.append(r)
-        else:
-            below += 1
-    wins = sum(1 for r in counted if r["result"] == "WIN")
-    losses = sum(1 for r in counted if r["result"] == "LOSS")
-    flats = sum(1 for r in counted if r["result"] == "FLAT")
-    n = wins + losses
-    wp = 100.0 * wins / n if n else 0.0
-    lo, hi = _fwd_wilson(wins, n)
-    bp = _fwd_bootp([1.0 if r["result"] == "WIN" else 0.0
-                     for r in counted if r["result"] != "FLAT"]) if n >= 30 else None
-    if n < T4_N_JUDGE:
-        verdict = "TOO_EARLY"
-    elif wp >= T4_LIVE_TARGET and lo > T4_BAR_WIN and bp is not None and bp < 0.05:
-        verdict = "LIVES"
-    elif wp < T4_BAR_WIN or lo <= T4_BAR_WIN:
-        verdict = "DIES"
-    elif n < T4_N_EXTEND:
-        verdict = "AMBIGUOUS_EXTEND"
-    else:
-        verdict = "DIES"
-
-    base.update({
-        "status": "RUNNING", "verdict": verdict,
-        "instrument": {
-            "graded_on": "broker OTC candles (%s)" % chosen["asset"],
-            "priced_with": "the same broker OTC payout for that exact symbol",
-            "instrument_match": "MATCHED — graded and priced on one instrument",
-            "cross_check": chosen["eligibility"],
-        },
-        "chosen_asset": chosen["asset"],
-        "tally": {"graded": len(graded), "n": n, "wins": wins, "losses": losses,
-                  "flats": flats, "win_pct": round(wp, 2),
-                  "ci_lo": round(lo, 2), "ci_hi": round(hi, 2), "boot_p": bp,
-                  "counted": len(counted), "unpriced": unpriced,
-                  "below_floor": below, "need_n": max(0, T4_N_JUDGE - n)},
-        "bets": graded[-60:],
-    })
-    return base
-
-
-# ============ TEST TWO LONG (test2-long-1.0) ================================
-# A SEPARATE experiment from Test Two. Test Two keeps its frozen target of 400
-# and is not touched by this block. This one judges at 2,400.
-# Owner instruction 2026-11-30: "Preserve the original Test Two with its
-# original frozen target of 400 observations. Do not silently change its
-# original configuration. Create a separate new experiment for the 2,400
-# observation target, with its own experiment ID and preregistered rules."
-#
-# Same universe, same rule, same filters, same bar, same statistics as Test Two.
-# The ONLY difference is the sample size at which a verdict is issued.
-# Declared conflict: it inherits Test Two's spot-graded / OTC-priced mismatch.
-# It is therefore QUARANTINED and can never enter validated research.
-T2L_VERSION = "test2-long-1.0"
-T2L_FREEZE_TS = 1796068800              # 2026-11-30T20:00:00Z
-T2L_PREREG = "engine/PREREG-T2L.md"
-T2L_PREREG_MD5 = "51bd20937906f29bd59783272f05cec3"
-T2L_N_JUDGE = 2400                      # judge point (strictly above Test Two's 400)
-T2L_N_EXTEND = 4800                     # ambiguous -> extend, same rules
-T2L_N_CHECKPOINT = 400                  # reported, NEVER judged
-T2L_LIVE_TARGET = 53.5
-T2L_BAR_WIN = 52.0833                   # 92% payout -> wins required
-T2L_MIN_PAYOUT = 90.0
-T2L_CELLS = [
-    {"asset": "BTCUSDT",  "tf": "15m", "rule": "REV2"},
-    {"asset": "SOLUSDT",  "tf": "15m", "rule": "REV2"},
-    {"asset": "LINKUSDT", "tf": "15m", "rule": "REV2"},
-]
-T2L_DATA_SOURCE = "okx_spot_primary"    # _fwd_fetch order: OKX, Binance, Kraken
-T2L_STATUS = "REGISTERED"
-T2L_QUARANTINE = ("QUARANTINED - grades exchange SPOT and prices OTC payout; "
-                  "same instrument mismatch that retired Test One. Never validated research.")
-
-
-def _t2l_record_observations(book):
-    """Persist every completed observation to PostgreSQL.
-
-    Each row carries all eight required fields. Unavailable outcomes are stored
-    with counted=False so the gap is visible but never enters the tally.
-    Failures are swallowed: a database problem must never break the test.
-    Returns the number newly written.
-    """
-    written = 0
-    for b in book:
-        try:
-            ok = PG_SINK.record_observation(
-                experiment_id=T2L_VERSION,
-                instrument=b.get("asset"),
-                data_source=T2L_DATA_SOURCE,
-                timeframe=b.get("tf"),
-                observation_ts=b.get("signal_close_ts"),
-                entry_reference="%s|%s|%s" % (b.get("asset"), b.get("tf"),
-                                              b.get("signal_close_ts")),
-                evaluation_result=b.get("result") or "UNAVAILABLE",
-                market_data={
-                    "signal_bar": b.get("signal_bar"),
-                    "outcome_bar": b.get("outcome_bar"),
-                    "trend_pct_at_signal": b.get("trend_pct"),
-                    "direction": b.get("dir"),
-                    "payout_at_bet": b.get("payout_pct"),
-                    "data_source": T2L_DATA_SOURCE,
-                },
-                payout_pct=b.get("payout_pct"),
-                counted=bool(b.get("counted", True)),
-            )
-            if ok:
-                written += 1
-        except Exception:
-            continue
-    return written
-
-
-# ============ EXPERIMENT REGISTRATION (idempotent, never overwrites) =======
-# Runs once at import, after every frozen constant is defined. ON CONFLICT DO
-# NOTHING means restarting the service can never alter a frozen registration -
-# which is what "pre-registered" has to mean in practice.
-def _pg_register_experiments():
-    if not (PG_SINK.enabled and PG_SINK.schema_ready):
-        return {"registered": False, "reason": "postgres not available"}
-    out = {}
-    try:
-        out["fwd-1.0"] = PG_SINK.record_experiment(
-            "fwd-1.0", "engine/PREREG-FWD.md",
-            "07b3b2c32c6b784337bb060a5ff21b9e", float(FWD_FREEZE_TS),
-            rule="REV1", status="RETIRED",
-            kill_line={"judge_at_n": 500, "extend_to_n": 1200,
-                       "target_win_pct": 53.5, "bar_win_pct": 52.0833})
-        out["test2-1.0"] = PG_SINK.record_experiment(
-            "test2-1.0", "bridge T2 block", "frozen-2026-11-29T15:00:00Z",
-            1795964400.0, rule="REV2", status="RUNNING",
-            kill_line={"judge_at_n": 400, "target_win_pct": 53.5,
-                       "bar_win_pct": 52.0833, "no_rescue_clause": True})
-        out["test4-1.0"] = PG_SINK.record_experiment(
-            "test4-1.0", "engine/PREREG-T4.md",
-            "352283dd6e54501ce38e779aa43671fa", float(T4_FREEZE_TS),
-            rule="REV1", status="REGISTERED",
-            kill_line={"judge_at_n": 100, "extend_to_n": 300,
-                       "target_win_pct": 53.5, "bar_win_pct": 52.0833,
-                       "no_rescue_clause": True})
-        out["test2-long-1.0"] = PG_SINK.record_experiment(
-            "test2-long-1.0", "engine/PREREG-T2L.md",
-            "51bd20937906f29bd59783272f05cec3", float(T2L_FREEZE_TS),
-            rule="REV2", status="REGISTERED",
-            kill_line={"judge_at_n": 2400, "extend_to_n": 4800,
-                       "target_win_pct": 53.5, "bar_win_pct": 52.0833,
-                       "no_rescue_clause": True, "no_early_success": True})
-    except Exception as e:
-        return {"registered": False, "error": _pg_redact(repr(e))[:200]}
-    return {"registered": True, "new_rows": out}
-
-
-PG_REGISTRATION = _pg_register_experiments()
-
-
-# ============ P0-6: BACKUP OFF THE BOX ====================================
-# A backup written to Render's filesystem is not a backup: the container is
-# destroyed and the file goes with it. So the dump is written to
-# BACKUP_DIR *and* returned as gzipped base64, which the caller can save
-# anywhere that is not this box. Storing it somewhere external is the caller's
-# one job; producing it is ours.
-BACKUP_DIR = os.getenv("BACKUP_DIR", "./backups")
-
-
-def _db_dump_lines():
-    """Every row of every table as JSONL text. Returns (text, counts)."""
-    import json as _j, gzip as _gz, base64 as _b64, io as _io
-    conn = PG_SINK._conn_ok()
-    if conn is None:
-        return None, {"error": PG_SINK.last_error or "database unreachable"}
-    tables = ["payout_snapshots", "payout_quotes", "forward_observations",
-              "experiment_registry", "audit_events"]
-    counts, buf = {}, _io.StringIO()
-    buf.write(_j.dumps({"__schema_version__": 1,
-                        "__taken_at__": datetime.now(timezone.utc).isoformat()}) + "\n")
-    try:
-        for t in tables:
-            with conn.cursor() as cur:
-                cur.execute("SELECT row_to_json(x) FROM %s x" % t)
-                n = 0
-                for (row,) in cur.fetchall():
-                    buf.write(_j.dumps({"__table__": t, "row": row}, default=str) + "\n")
-                    n += 1
-            counts[t] = n
-        conn.commit()
-    except Exception as e:
-        try:
-            conn.rollback()
-        except Exception:
-            PG_SINK._conn = None
-        PG_SINK.stats["errors"] += 1               # backup failures must be visible
-        return None, {"error": _pg_redact(repr(e))[:200]}
-    text = buf.getvalue()
-    payload = _io.BytesIO()
-    with _gz.GzipFile(fileobj=payload, mode="wb", compresslevel=9) as gz:
-        gz.write(text.encode("utf-8"))
-    return text, {"counts": counts, "raw_bytes": len(text.encode("utf-8")),
-                  "gzip_bytes": len(payload.getvalue()),
-                  "gzip_b64": _b64.b64encode(payload.getvalue()).decode("ascii")}
-
-
-@app.get("/db/backup")
-async def db_backup(auth=Depends(verify_secret)):
-    """Produce a backup and hand it over so it can leave this box. READ-ONLY."""
-    text, meta = _db_dump_lines()
-    if text is None:
-        return {"ok": False, "error": meta.get("error"), "note":
-                "no backup was produced; nothing was written to a filesystem that would forget it"}
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
-    path = os.path.join(BACKUP_DIR, "mexzein-%s.jsonl" % stamp)
-    written = False
-    try:
-        os.makedirs(BACKUP_DIR, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        written = True
-    except Exception:
-        written = False          # expected on Render free: no persistent disk
-    return {
-        "ok": True,
-        "paper_only": True,
-        "counts": meta["counts"],
-        "raw_bytes": meta["raw_bytes"],
-        "gzip_bytes": meta["gzip_bytes"],
-        "written_to_local_disk": written,
-        "local_disk_is_persistent": False,
-        "local_disk_note": ("Render's filesystem is ephemeral - this copy dies with "
-                            "the container. The gzip_b64 below is the real backup: "
-                            "save it somewhere that is not this box."),
-        "restore_with": "engine/pg_store.py restore_backup(path)",
-        "gzip_b64": meta["gzip_b64"],
+  ],
+  "shortcuts": [
+    {
+      "name": "Verdict",
+      "url": "/?tab=verdict"
+    },
+    {
+      "name": "Live Payouts",
+      "url": "/?tab=payouts"
+    },
+    {
+      "name": "Forward Test",
+      "url": "/?tab=forward"
     }
+  ]
+}"""
+
+SW_JS = r"""/* MEXZEIN service worker - makes the app installable and usable offline.
+   Deliberately simple and safe:
+     * the SHELL (the page itself) is cached so the app opens with no signal
+     * API calls are ALWAYS network-first - a stale payout table would be a lie,
+       and this project does not ship lies. Offline, the app says so plainly.
+   Bump CACHE when the shell changes so phones pick it up. */
+const CACHE = 'mexzein-v3';
+const SHELL = ['/', '/offline.html', '/manifest.webmanifest'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', e => {
+  e.waitUntil(
+    caches.keys().then(keys => Promise.all(
+      keys.filter(k => k !== CACHE).map(k => caches.delete(k))
+    )).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET') return;
+
+  // never cache API data - payouts and scores must be live or absent
+  if (url.pathname.startsWith('/api/')) {
+    e.respondWith(fetch(e.request).catch(() =>
+      new Response(JSON.stringify({ok:false, offline:true,
+        error:'No connection. MEXZEIN will not show you a cached number - payouts move hourly.'}),
+        {status:503, headers:{'Content-Type':'application/json'}})
+    ));
+    return;
+  }
+
+  // shell: cache first, refresh in background
+  if (url.origin === location.origin) {
+    e.respondWith(
+      caches.match(e.request).then(hit => {
+        const net = fetch(e.request).then(r => {
+          if (r && r.status === 200) caches.open(CACHE).then(c => c.put(e.request, r.clone()));
+          return r;
+        }).catch(() => hit || caches.match('/offline.html'));
+        return hit || net;
+      })
+    );
+  }
+});
+"""
+
+OFFLINE_HTML = r"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MEXZEIN — offline</title><style>
+html,body{margin:0;height:100%;background:#050505;color:#f0f0f0;
+font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+display:flex;align-items:center;justify-content:center;text-align:center;padding:24px}
+.b{max-width:340px}
+h1{font-size:18px;letter-spacing:3px;margin:0 0 6px;
+background:linear-gradient(180deg,#fff,#b8b8b8);-webkit-background-clip:text;
+background-clip:text;-webkit-text-fill-color:transparent}
+.t{font-size:9px;letter-spacing:2.6px;color:#d80000;font-weight:700;margin-bottom:26px}
+p{font-size:13px;line-height:1.7;color:#8a8a8a;margin:0 0 22px}
+b{color:#f0f0f0}
+button{background:linear-gradient(180deg,#2a0000,#170000);border:1px solid #480000;
+color:#f0f0f0;font-size:11px;font-weight:800;letter-spacing:2px;padding:13px 26px;
+border-radius:11px}
+</style></head><body><div class="b">
+<h1>MEXZEIN</h1><div class="t">DREAM · PLAN · ACHIEVE</div>
+<p>No connection.<br><br><b>MEXZEIN will not show you a cached number.</b>
+Payouts move hourly — a stale one would be a lie, and this app does not lie.</p>
+<button onclick="location.reload()">TRY AGAIN</button>
+</div></body></html>"""
+
+ICON_192 = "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"
+ICON_512 = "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"
+ICON_APPLE = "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"
+ICON_MASK = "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"
+
+
+def _hdr():
+    return {"X-Bridge-Secret": BRIDGE_SECRET} if BRIDGE_SECRET else {}
+
+
+def _png(b64):
+    import base64
+    return Response(base64.b64decode(b64), media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=86400"})
 
-
-@app.get("/db/experiments")
-async def db_experiments(auth=Depends(verify_secret)):
-    """The experiment registry, read-only. Shows separation between tests."""
-    rows = None
-    conn = PG_SINK._conn_ok()
-    if conn is not None:
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT experiment_id, status, prereg_md5, kill_line, "
-                    "       results_preserved, retired_on "
-                    "FROM experiment_registry WHERE experiment_id NOT LIKE 't-%%' "
-                    "ORDER BY created_at")
-                rows = cur.fetchall()
-            conn.commit()
-        except Exception as e:
-            try:
-                conn.rollback()
-            except Exception:
-                PG_SINK._conn = None
-            return {"ok": False, "error": _pg_redact(repr(e))[:200]}
-    if rows is None:
-        return {"ok": False, "error": PG_SINK.last_error or "database unreachable"}
-    out = []
-    for r in rows:
-        kl = r[3] or {}
-        out.append({
-            "experiment_id": r[0], "status": r[1], "prereg_md5": r[2],
-            "judge_at_n": (kl.get("judge_at_n") if isinstance(kl, dict) else None),
-            "results_preserved": r[4],
-            "retired_on": r[5].isoformat() if r[5] else None,
-        })
-    obs = {}
-    conn2 = PG_SINK._conn_ok()
-    if conn2 is not None:
-        try:
-            with conn2.cursor() as cur:
-                cur.execute("SELECT experiment_id, count(*) FROM forward_observations "
-                            "WHERE experiment_id NOT LIKE 't-%%' GROUP BY experiment_id")
-                obs = {a: b for a, b in cur.fetchall()}
-            conn2.commit()
-        except Exception:
-            pass
-    for o in out:
-        o["observations"] = obs.get(o["experiment_id"], 0)
-    return {"ok": True, "paper_only": True, "experiments": out}
-
-
-@app.get("/db/health")
-async def db_health(auth=Depends(verify_secret)):
-    """Persistence health. READ-ONLY. Never exposes the DSN or its password."""
-    try:
-        st = PG_SINK.status()
-    except Exception as e:
-        st = {"backend": "error", "last_error": _pg_redact(repr(e))[:200]}
-    local = PAYOUT_STORE.status()
-    return {
-        "ok": True,
-        "paper_only": True,
-        "postgres": st,
-        "local_payout_store": {
-            "backend": local.get("backend"),
-            "durable": local.get("durable"),
-            "snapshots_loaded_at_boot": local.get("snapshots_loaded_at_boot"),
-            "snapshots_in_memory": local.get("snapshots_in_memory"),
-        },
-        "law": {
-            "no_delete": "database triggers forbid DELETE on experiments and observations",
-            "no_manufactured_observations": "unavailable outcomes are stored counted=false",
-            "duplicate_prevention": "UNIQUE (experiment_id, instrument, timeframe, observation_ts)",
-            "credentials": "DATABASE_URL only; redacted in every response and log",
-        },
-        "note": ("A database outage queues writes and reports them as pending. "
-                 "It never fabricates a result and never loses a write silently."),
-    }
-
-
-@app.get("/fwd/test2l")
-async def fwd_test2l(refresh: int = 0, auth=Depends(verify_secret)):
-    """TEST TWO LONG — the 2,400-observation experiment. Read-only.
-
-    Separate experiment ID, separate preregistration, separate kill line.
-    Test Two (/fwd/test2) is untouched and still judges at 400.
-    """
-    try:
-        book = await asyncio.get_event_loop().run_in_executor(None, _t2_book, 120, 1200)
-    except Exception as e:
-        return {"ok": False, "version": T2L_VERSION, "error": repr(e)[:200]}
-
-    # _t2_book returns a plain LIST of graded rows. Confirmed from the source,
-    # not assumed - an earlier guess that it returned a dict cost a 500.
-    rows = book if isinstance(book, list) else (book or {}).get("book", []) or []
-    written = 0
-    if refresh:
-        written = _t2l_record_observations(rows)
-
-    # A row is counted only when it actually resolved. An observation whose
-    # outcome could not be graded can never enter the tally.
-    counted = [r for r in rows
-               if r.get("result") in ("WIN", "LOSS")]
-    n = len(counted)
-    wins = sum(1 for r in counted if r["result"] == "WIN")
-    losses = sum(1 for r in counted if r["result"] == "LOSS")
-    wp = (100.0 * wins / n) if n else 0.0
-    lo, hi = _fwd_wilson(wins, n) if n else (0.0, 0.0)
-    bp = None
-    if n >= 30:
-        try:
-            bp = _fwd_bootp([1.0 if r["result"] == "WIN" else 0.0 for r in counted])
-        except Exception:
-            bp = None
-
-    if n < T2L_N_JUDGE:
-        verdict = "TOO_EARLY"
-    elif wp >= T2L_LIVE_TARGET and bp is not None and bp < 0.05 and lo > T2L_BAR_WIN:
-        verdict = "LIVES"
-    elif wp < T2L_BAR_WIN or lo <= T2L_BAR_WIN:
-        verdict = "DIES"
-    else:
-        verdict = "AMBIGUOUS_EXTEND"
-
-    pg_tally = PG_SINK.tally(T2L_VERSION) if PG_SINK.enabled else None
-
-    return {
-        "ok": True, "version": T2L_VERSION, "mode": "pre_registered_forward_test",
-        "paper_only": True, "never_fired": True,
-        "experiment_id": T2L_VERSION,
-        "supersedes_test_two": False,
-        "test_two_untouched": True,
-        "quarantine": T2L_QUARANTINE,
-        "validated_research": False,
-        "prereg": {"path": T2L_PREREG, "md5": T2L_PREREG_MD5,
-                   "frozen_at_ts": T2L_FREEZE_TS},
-        "frozen_at": datetime.fromtimestamp(T2L_FREEZE_TS, timezone.utc).isoformat(),
-        "bar": {"payout_pct": 92.0, "win_pct": T2L_BAR_WIN,
-                "min_payout_counted": T2L_MIN_PAYOUT},
-        "universe": T2L_CELLS,
-        "data_source": T2L_DATA_SOURCE,
-        "kill_line": {
-            "judge_at_n": T2L_N_JUDGE, "extend_to_n": T2L_N_EXTEND,
-            "checkpoint_reported_at_n": T2L_N_CHECKPOINT,
-            "lives_if": ">=53.5% AND boot p<0.05 AND CI-low > 52.0833%",
-            "dies_if": "<52.0833% OR CI-low <= 52.0833% at n>=2400",
-            "no_rescue_clause": True,
-            "no_early_success": True,
-        },
-        "tally": {"n": n, "wins": wins, "losses": losses, "win_pct": round(wp, 2),
-                  "ci_lo": round(lo, 2), "ci_hi": round(hi, 2),
-                  "boot_p": bp, "need_n": max(0, T2L_N_JUDGE - n),
-                  "at_checkpoint": n >= T2L_N_CHECKPOINT},
-        "verdict": verdict,
-        "postgres": {"tally": pg_tally, "observations_written_this_call": written},
-        "note": ("Quarantined. Graded on exchange spot, priced on broker OTC. "
-                 "Reported for the record; never enters validated research."),
-    }
-
-
-@app.get("/fwd/test4")
-async def fwd_test4(refresh: int = 0, auth=Depends(verify_secret)):
-    """TEST FOUR — the instrument-correct forward test. Read-only, paper only."""
-    import time as _t
-    now = _t.time()
-    if (refresh == 0 and T4_CACHE["data"] is not None
-            and now - T4_CACHE["at"] < 300):
-        return T4_CACHE["data"]
-    data = await _t4_build()
-    T4_CACHE.update({"at": now, "data": data})
-    return data
-
-
-def _fwd_book(step=60, want=1200):
-    """FIRST `step` completed bets per cell whose signal bar closed after the
-    freeze. Deterministic: same freeze + same step => same book, every time.
-
-    v7.7 FAULT FIX: a cell whose candles could not be fetched used to be dropped
-    from the book with no warning, which silently shrank the denominator of a
-    test whose whole point is that the denominator is fixed. Missing data is now
-    recorded per cell and surfaced, so "no data" can never be mistaken for
-    "no signal" and a broken exchange can never look like a losing strategy."""
-    book = []
-    cell_status = {}
-    cells_graded = []          # (cell_key, graded rows) before equal weighting
-    for cell in FWD_CELLS:
-        sym, tf, rule = cell["asset"], cell["tf"], cell["rule"]
-        per = FWD_TF_S[tf]
-        n = int(rule.replace("REV", ""))
-        key = "%s %s %s" % (sym, tf, rule)
-        try:
-            bars = _fwd_fetch(sym, tf, want)
-        except Exception as e:
-            # never silently skip: an unfetchable cell is a MEASUREMENT FAILURE
-            cell_status[key] = {"status": "DATA_UNAVAILABLE",
-                                "graded": 0, "error": str(e)[:200]}
-            continue
-        graded = []
-        for i in range(len(bars)):
-            if bars[i]["t"] + per <= FWD_FREEZE_TS + FWD_SKIP_GUARD_S:
-                continue
-            res, d = _fwd_grade(bars, i, n)
-            if res is None:
-                continue
-            graded.append({"asset": sym, "tf": tf, "rule": rule,
-                           "signal_ts": bars[i]["t"],
-                           "graded_bar_ts": bars[i + 1]["t"],
-                           "dir": "UP" if d > 0 else "DOWN",
-                           "entry": bars[i + 1]["o"], "exit": bars[i + 1]["c"],
-                           "result": res})
-        graded.sort(key=lambda r: r["signal_ts"])
-        cells_graded.append((key, graded[:step]))
-        cell_status[key] = {"status": "OK" if graded else "NO_BETS_YET",
-                            "graded": 0, "available": len(graded),
-                            "error": None}
-
-    # ---- EQUAL WEIGHTING (P0-2) ------------------------------------------
-    # Every measurable cell contributes the SAME number of bets: the depth of
-    # the shallowest populated cell. A cell that could not be fetched is
-    # excluded from the depth calculation and reported separately, so it can
-    # never shrink the others' contribution silently.
-    measurable = [(k, g) for k, g in cells_graded if g]
-    depth = min((len(g) for _, g in measurable), default=0)
-    for k, g in measurable:
-        cell_status[k]["graded"] = depth
-        cell_status[k]["capped_from"] = len(g)
-        book.extend(g[:depth])
-    weighting = {
-        "rule": "every cell contributes the same number of bets",
-        "depth_after_equal_weighting": depth,
-        "cells_contributing": len(measurable),
-        "why": ("Without this the pooled number was dominated by the fastest "
-                "timeframe: a 15m cell fills a 60-bet quota ~16x sooner than a "
-                "4h cell, so six cells could look like one. The cap is the "
-                "shallowest cell, so a young test reports a smaller honest n "
-                "rather than a large dishonest one."),
-    }
-    book.sort(key=lambda r: (r["signal_ts"], r["asset"]))
-    return book, cell_status, weighting
-
-
-FWD_CACHE = {"at": 0.0, "step": 0, "book": None, "cells": None,
-             "weighting": None}
-FWD_IDENTITY = {"at": 0.0, "data": None}
-FWD_IDENTITY_TTL = 3600      # re-measure hourly; it is a structural property
-
-
-async def _fwd_identity_cached():
-    """Current state of the identity check, cached an hour, fail-soft."""
-    import time as _t
-    now = _t.time()
-    if FWD_IDENTITY["data"] is not None and now - FWD_IDENTITY["at"] < FWD_IDENTITY_TTL:
-        return FWD_IDENTITY["data"]
-    cell = FWD_CELLS[0]
-    sym = cell["asset"]
-    try:
-        broker_sym = pocket_symbol(sym)
-    except Exception as e:
-        return {"status": "UNAVAILABLE", "error": "symbol map: %s" % str(e)[:120]}
-    try:
-        block = await _fwd_instrument_identity(sym, broker_sym, cell["tf"])
-    except Exception as e:
-        block = {"status": "UNAVAILABLE", "error": str(e)[:160]}
-    FWD_IDENTITY.update({"at": now, "data": block})
-    return block
-
-
-@app.get("/fwd/score")
-async def fwd_score(step: int = 60, auth=Depends(verify_secret)):
-    """THE FORWARD TEST. Pre-registered, paper only, no rescue clauses.
-    Judge at n>=500. LIVES if pooled >=53.5% AND boot p<0.05 AND CI-low>52.08%.
-
-    The book is recomputed from public exchange history on demand - nothing is
-    stored, which is the whole point: the freeze timestamp is the only thing
-    that has to be trusted, and it is in the source.
-    A 20-second micro-cache exists purely so an app reload does not re-fetch
-    thousands of candles and get our IP banned again."""
-    from datetime import datetime, timezone
-    import time as _t
-    step = max(1, min(int(step), 400))
-    now = _t.time()
-    if (FWD_CACHE["book"] is not None and FWD_CACHE["step"] == step
-            and now - FWD_CACHE["at"] < 20):
-        book = FWD_CACHE["book"]
-        cell_status = FWD_CACHE.get("cells") or {}
-        weighting = FWD_CACHE.get("weighting") or {}
-    else:
-        try:
-            book, cell_status, weighting = await asyncio.to_thread(_fwd_book, step)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail="fwd fetch failed: %s" % e)
-        FWD_CACHE.update({"at": now, "step": step, "book": book,
-                          "cells": cell_status, "weighting": weighting})
-
-    # v7.5: price each bet with the payout AT THE MOMENT THE BET WAS MADE.
-    # NO GUESSING. Unknown payout => recorded as "unpriced" and kept OUT of the
-    # primary tally, because assuming 92% would be exactly the kind of quiet
-    # flattery this project exists to avoid.
-    for r in book:
-        sym = pocket_symbol(r["asset"])
-        bet_ts = r["signal_ts"] + FWD_TF_S[r["tf"]]
-        r["payout_at_bet"] = _payout_at(sym, bet_ts)
-        if r["payout_at_bet"] is None:
-            r["counted"] = False
-            r["price_status"] = "unpriced"
-        elif r["payout_at_bet"] >= FWD_MIN_PAYOUT:
-            r["counted"] = True
-            r["price_status"] = "counted"
-        else:
-            r["counted"] = False
-            r["price_status"] = "below_floor"
-
-    counted = [r for r in book if r["counted"]]
-    unpriced = [r for r in book if r.get("price_status") == "unpriced"]
-    below = [r for r in book if r.get("price_status") == "below_floor"]
-    wins = sum(1 for r in counted if r["result"] == "WIN")
-    losses = sum(1 for r in counted if r["result"] == "LOSS")
-    flats = sum(1 for r in counted if r["result"] == "FLAT")
-    n = wins + losses
-    wp = 100.0 * wins / n if n else 0.0
-    lo, hi = _fwd_wilson(wins, n)
-    bp = _fwd_bootp([1.0 if r["result"] == "WIN" else 0.0
-                     for r in counted if r["result"] != "FLAT"]) if n >= 30 else None
-
-    # P0-1: measure the spot-vs-OTC gap. Cached (expensive: opens a broker
-    # socket) and NEVER allowed to break the endpoint - an unavailable check is
-    # reported as unavailable, not as agreement.
-    _fwd_identity_block = await _fwd_identity_cached()
-
-    cells_missing = sorted(k for k, v in cell_status.items()
-                           if v["status"] == "DATA_UNAVAILABLE")
-    if n < FWD_N_FULL:
-        verdict = "TOO_EARLY"
-    elif cells_missing:
-        # A frozen cell we could not read is a HOLE IN THE EXPERIMENT, not a
-        # result. Issuing LIVES or DIES here would be a verdict about data we
-        # never saw. Refuse, and say exactly which cell is missing.
-        verdict = "CANNOT_JUDGE_DATA_MISSING"
-    elif wp >= FWD_LIVE_TARGET and lo > FWD_BAR_WIN and bp is not None and bp < 0.05:
-        verdict = "LIVES"
-    elif wp < FWD_BAR_WIN or lo <= FWD_BAR_WIN:
-        verdict = "DIES"
-    elif n < FWD_N_EXTEND:
-        verdict = "AMBIGUOUS_EXTEND"
-    else:
-        verdict = "DIES"
-
-    by_cell = {}
-    for r in counted:
-        k = "%s %s %s" % (r["asset"], r["tf"], r["rule"])
-        by_cell.setdefault(k, {"n": 0, "wins": 0, "flats": 0})
-        if r["result"] == "FLAT":
-            by_cell[k]["flats"] += 1
-        else:
-            by_cell[k]["n"] += 1
-            by_cell[k]["wins"] += r["result"] == "WIN"
-    for k, v in by_cell.items():
-        v["win_pct"] = round(100.0 * v["wins"] / v["n"], 2) if v["n"] else 0.0
-
-    return {
-        "ok": True, "version": FWD_VERSION, "mode": "pre_registered_forward_test",
-        "paper_only": True, "never_fired": True,
-        # ======= TEST ONE IS RETIRED — PRESERVED, NOT DELETED ==============
-        # Its constants, freeze stamp, universe, grading and kill line are
-        # byte-for-byte what they were. The numbers below remain reproducible
-        # forever. Only the STATUS is new, and it points at the successor.
-        "test_status": T4_STATUS,
-        "retired_on": "2026-11-29",
-        "retired_reason": T4_RETIRE_REASON,
-        "superseded_by": {"test_id": "test4", "version": T4_VERSION,
-                          "endpoint": "/fwd/test4",
-                          "prereg": "engine/PREREG-T4.md"},
-        "results_preserved": True,
-        "frozen_at": datetime.fromtimestamp(FWD_FREEZE_TS, timezone.utc).isoformat(),
-        "bar": {"payout_pct": FWD_BAR_PAYOUT, "win_pct": round(FWD_BAR_WIN, 2),
-                "min_payout_counted": FWD_MIN_PAYOUT},
-        "tally": {"graded": len(book), "counted": len(counted), "n": n,
-                  "wins": wins, "losses": losses, "flats": flats,
-                  "win_pct": round(wp, 2), "ci_lo": round(lo, 2),
-                  "ci_hi": round(hi, 2), "boot_p": bp,
-                  "vs_bar_pp": round(wp - FWD_BAR_WIN, 2),
-                  "need_n": max(0, FWD_N_FULL - n),
-                  "unpriced": len(unpriced),
-                  "below_floor": len(below),
-                  "price_note": ("Bets are priced by the payout live WHEN THEY "
-                                 "WERE MADE. Bets with no recorded payout are "
-                                 "excluded as unpriced - never assumed.")},
-        "raw_reference": {
-            "label": ("NOT THE OFFICIAL NUMBER. Every graded bet, ignoring "
-                      "payout filtering, for reference only."),
-            "n": sum(1 for r in book if r["result"] in ("WIN", "LOSS")),
-            "wins": sum(1 for r in book if r["result"] == "WIN"),
-            "win_pct": round(100.0 * sum(1 for r in book if r["result"] == "WIN")
-                             / max(1, sum(1 for r in book if r["result"] in ("WIN", "LOSS"))), 2),
-            "why_it_is_not_official": ("some of these bets were placed when the "
-                                       "broker paid less than 90%, and some have no "
-                                       "recorded payout at all"),
-        },
-        "verdict": verdict,
-        "by_cell": by_cell,
-        # ============ P0-1 INSTRUMENT INTEGRITY ============================
-        # State plainly what is graded and what is priced, and why they differ.
-        "instrument": {
-            "graded_on": "exchange SPOT candles (OKX primary, Binance/Kraken failover)",
-            "priced_with": "broker OTC payout via pocket_symbol()",
-            "why_not_graded_on_otc": (
-                "The broker exposes only the most recent ~100 OTC candles and "
-                "the client never sends end_time, so OTC history back to the "
-                "freeze cannot be retrieved. Grading OTC from the freeze is "
-                "therefore impossible with the data that exists today."),
-            "status": "MISMATCH_DECLARED_NOT_SILENT",
-            "what_this_means": (
-                "The win/loss of every bet is decided on SPOT price action. "
-                "The payout attached to it belongs to the broker's OTC "
-                "contract. The accuracy number is a spot-rule accuracy. Do not "
-                "present it as an OTC-contract accuracy."),
-            "identity_check": _fwd_identity_block,
-        },
-        # MISSING DATA IS NOT A FAILED TEST. Every frozen cell reports its own
-        # status, and any cell we could not measure blocks a verdict outright.
-        "cells": cell_status,
-        # P0-2: equal weighting across cells, stated so the client can show it
-        "weighting": weighting,
-        "data_complete": all(v["status"] != "DATA_UNAVAILABLE"
-                             for v in cell_status.values()),
-        "cells_unavailable": cells_missing,
-        "data_note": ("A cell marked DATA_UNAVAILABLE was never measured. It is "
-                      "NOT a losing cell and NOT a passing cell. While any cell "
-                      "is unavailable the verdict is withheld."),
-        "kill_line": {"judge_at_n": FWD_N_FULL,
-                      "lives_if": ">=%.1f%% pooled AND boot p<0.05 AND CI-low > %.2f%%"
-                                  % (FWD_LIVE_TARGET, FWD_BAR_WIN),
-                      "dies_if": "<%.2f%% pooled OR CI-low <= %.2f%% at n>=%d"
-                                 % (FWD_BAR_WIN, FWD_BAR_WIN, FWD_N_FULL),
-                      "no_rescue_clause": True},
-        "candles": book[-60:],
-        "note": "Pre-registered before the first forward bar. Paper only. "
-                "Every row is recomputable from public Binance klines.",
-    }
-
-
-
-# ============ v7.4 — THE DIAGNOSIS (read-only) ===============================
-#  Splits the forward book by the conditions each bet was made in, and tests
-#  every split against the null that it is chance. FDR-corrected across ALL
-#  splits examined, because with ~190 bets and ~18 splits something WILL look
-#  great by luck - and uncorrected, that is how people talk themselves into a
-#  fantasy.
-#  A survivor is a hypothesis for the NEXT test. It is never a licence to edit
-#  the current one.
-EXPLAIN_CACHE = {"at": 0.0, "data": None}
-
-
-def _q(vals, quantile):
-    vals = sorted(v for v in vals if v is not None)
-    if not vals:
-        return None
-    k = max(0, min(len(vals) - 1, int(quantile * (len(vals) - 1))))
-    return vals[k]
-
-
-def _two_prop_p(w1, n1, w2, n2):
-    """Two-sided two-proportion z test."""
-    import math as _m
-    if n1 < 2 or n2 < 2:
-        return None
-    p = (w1 + w2) / (n1 + n2)
-    se = _m.sqrt(p * (1 - p) * (1.0 / n1 + 1.0 / n2))
-    if se == 0:
-        return None
-    z = (w1 / n1 - w2 / n2) / se
-    return _m.erfc(abs(z) / _m.sqrt(2))
-
-
-def _bh(pvals, alpha=0.10):
-    """Benjamini-Hochberg FDR."""
-    idx = [i for i, x in enumerate(pvals) if x is not None]
-    if not idx:
-        return [False] * len(pvals)
-    ps = sorted((pvals[i], i) for i in idx)
-    m = len(ps)
-    cut = -1.0
-    for k, (pv, _) in enumerate(ps, start=1):
-        if pv <= alpha * k / m:
-            cut = pv
-    return [(pvals[i] is not None and pvals[i] <= cut) for i in range(len(pvals))]
-
-
-def _explain_build(step=60, want=1200):
-    """Grade the book again, carrying the market conditions around every bet."""
-    import statistics as _st
-    rows = []
-    for cell in FWD_CELLS:
-        sym, tf, rule = cell["asset"], cell["tf"], cell["rule"]
-        per = FWD_TF_S[tf]
-        n = int(rule.replace("REV", ""))
-        try:
-            bars = _fwd_fetch(sym, tf, want)
-        except Exception:
-            continue
-        graded = []
-        for i in range(len(bars)):
-            if bars[i]["t"] + per <= FWD_FREEZE_TS + FWD_SKIP_GUARD_S:
-                continue
-            res, d = _fwd_grade(bars, i, n)
-            if res is None:
-                continue
-            # conditions AT THE MOMENT THE SIGNAL FORMED
-            j = i - n + 1
-            prior = (100.0 * (bars[i]["c"] - bars[j]["o"]) / bars[j]["o"]
-                     if j >= 0 and bars[j]["o"] else None)
-            trs = []
-            if i >= 14:
-                for k in range(i - 14, i):
-                    h, l, pc = bars[k]["h"], bars[k]["l"], (bars[k - 1]["c"] if k > 0 else bars[k]["o"])
-                    trs.append(max(h - l, abs(h - pc), abs(l - pc)))
-            atr = (100.0 * (sum(trs) / len(trs)) / bars[i]["c"]) if trs and bars[i]["c"] else None
-            body = (100.0 * (bars[i]["c"] - bars[i]["o"]) / bars[i]["o"]
-                    if bars[i]["o"] else None)
-            trend = (100.0 * (bars[i]["c"] - bars[i - 20]["o"]) / bars[i - 20]["o"]
-                     if i >= 20 and bars[i - 20]["o"] else None)
-            import time as _tt
-            hour = _tt.gmtime(bars[i]["t"] + per).tm_hour
-            graded.append({
-                "asset": sym, "tf": tf, "rule": rule,
-                "signal_close_ts": bars[i]["t"] + per,
-                "dir": "UP" if d > 0 else "DOWN",
-                "result": res,
-                "win": 1 if res == "WIN" else (0 if res == "LOSS" else None),
-                "prior_move_pct": prior, "atr_pct": atr,
-                "body_pct": body, "trend_pct": trend, "hour_utc": hour,
-            })
-        graded.sort(key=lambda r: r["signal_close_ts"])
-        rows.extend(graded[:step])
-    rows.sort(key=lambda r: r["signal_close_ts"])
-    return rows
-
-
-def _split(rows, dim, buckets):
-    out = []
-    for label, pred in buckets:
-        sub = [r for r in rows if pred(r) and r["win"] is not None]
-        if not sub:
-            continue
-        rest = [r for r in rows if not pred(r) and r["win"] is not None]
-        w = sum(r["win"] for r in sub); n = len(sub)
-        rw = sum(r["win"] for r in rest); rn = len(rest)
-        pv = _two_prop_p(w, n, rw, rn) if n >= 20 and rn >= 20 else None
-        out.append({
-            "dimension": dim, "bucket": label, "n": n, "wins": w,
-            "win_pct": round(100.0 * w / n, 2) if n else None,
-            "rest_n": rn,
-            "rest_win_pct": round(100.0 * rw / rn, 2) if rn else None,
-            "delta_pp": round(100.0 * w / n - 100.0 * rw / rn, 2) if n and rn else None,
-            "p": round(pv, 6) if pv is not None else None,
-        })
-    return out
-
-
-@app.get("/fwd/explain")
-async def fwd_explain(step: int = 60, auth=Depends(verify_secret)):
-    """WHY is it failing? Win% split by the conditions each bet was made in."""
-    from datetime import datetime, timezone
-    import time as _t
-    step = max(1, min(int(step), 400))
-    now = _t.time()
-    if EXPLAIN_CACHE["data"] is not None and now - EXPLAIN_CACHE["at"] < 120:
-        return EXPLAIN_CACHE["data"]
-    try:
-        rows = await asyncio.to_thread(_explain_build, step)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail="explain failed: %s" % e)
-
-    tradable = [r for r in rows if r["win"] is not None]
-    base_w = sum(r["win"] for r in tradable); base_n = len(tradable)
-    base = 100.0 * base_w / base_n if base_n else 0.0
-
-    pm = [r["prior_move_pct"] for r in tradable]
-    at = [r["atr_pct"] for r in tradable]
-    bd = [r["body_pct"] for r in tradable]
-    tr = [r["trend_pct"] for r in tradable]
-    pm_hi, pm_lo = _q(pm, .75), _q(pm, .25)
-    at_hi, at_lo = _q(at, .75), _q(at, .25)
-    bd_hi, bd_lo = _q([abs(x) if x is not None else None for x in bd], .75), _q(
-        [abs(x) if x is not None else None for x in bd], .25)
-    tr_hi, tr_lo = _q(tr, .75), _q(tr, .25)
-
-    splits = []
-    splits += _split(tradable, "direction", [
-        ("UP bets", lambda r: r["dir"] == "UP"),
-        ("DOWN bets", lambda r: r["dir"] == "DOWN")])
-    if pm_hi is not None and pm_lo is not None:
-        splits += _split(tradable, "prior_move_size", [
-            ("small fade (<%.2f%%)" % pm_lo, lambda r: r["prior_move_pct"] is not None and r["prior_move_pct"] <= pm_lo),
-            ("large fade (>%.2f%%)" % pm_hi, lambda r: r["prior_move_pct"] is not None and r["prior_move_pct"] >= pm_hi)])
-    if at_hi is not None and at_lo is not None:
-        splits += _split(tradable, "volatility", [
-            ("calm (<%.3f%% ATR)" % at_lo, lambda r: r["atr_pct"] is not None and r["atr_pct"] <= at_lo),
-            ("volatile (>%.3f%% ATR)" % at_hi, lambda r: r["atr_pct"] is not None and r["atr_pct"] >= at_hi)])
-    if bd_hi is not None and bd_lo is not None:
-        splits += _split(tradable, "signal_bar_body", [
-            ("tiny body (<%.3f%%)" % bd_lo, lambda r: r["body_pct"] is not None and abs(r["body_pct"]) <= bd_lo),
-            ("huge body (>%.3f%%)" % bd_hi, lambda r: r["body_pct"] is not None and abs(r["body_pct"]) >= bd_hi)])
-    if tr_hi is not None and tr_lo is not None:
-        splits += _split(tradable, "prevailing_trend", [
-            ("UPTREND", lambda r: r["trend_pct"] is not None and r["trend_pct"] >= tr_hi),
-            ("DOWNTREND", lambda r: r["trend_pct"] is not None and r["trend_pct"] <= tr_lo)])
-    splits += _split(tradable, "session_utc", [
-        ("Asia 00-08Z", lambda r: 0 <= r["hour_utc"] < 8),
-        ("London 08-13Z", lambda r: 8 <= r["hour_utc"] < 13),
-        ("US 13-21Z", lambda r: 13 <= r["hour_utc"] < 21),
-        ("late 21-24Z", lambda r: r["hour_utc"] >= 21)])
-    for cell in FWD_CELLS:
-        k = "%s %s %s" % (cell["asset"], cell["tf"], cell["rule"])
-        splits += _split(tradable, "cell",
-                         [(k, lambda r, k=k: "%s %s %s" % (r["asset"], r["tf"], r["rule"]) == k)])
-
-    pv = [x["p"] for x in splits]
-    sig = _bh(pv, 0.10)
-    for x, ok in zip(splits, sig):
-        x["fdr_significant"] = bool(ok)
-
-    tested = [x for x in splits if x["n"] >= 20 and x["p"] is not None]
-    hits = [x for x in tested if x["fdr_significant"]]
-    worst = sorted([x for x in tested], key=lambda x: x["win_pct"])[:3]
-    best = sorted([x for x in tested], key=lambda x: -x["win_pct"])[:3]
-
-    def msg(x):
-        return ("%s is running at %.2f%% over %d bets, %.2fpp %s the rest "
-                "(p=%.4f)." % (x["bucket"], x["win_pct"], x["n"], abs(x["delta_pp"]),
-                               "below" if x["delta_pp"] < 0 else "above", x["p"]))
-
-    data = {
-        "ok": True, "generated_at": datetime.now(timezone.utc).isoformat(),
-        "frozen_at": datetime.fromtimestamp(FWD_FREEZE_TS, timezone.utc).isoformat(),
-        "base": {"n": base_n, "wins": base_w, "win_pct": round(base, 2),
-                 "bar_win_pct": round(FWD_BAR_WIN, 2),
-                 "gap_pp": round(base - FWD_BAR_WIN, 2)},
-        "splits_examined": len(splits),
-        "splits_tested": len(tested),
-        "expected_false_positives": round(0.10 * len(tested), 1),
-        "survivors": hits,
-        "headline": ("NO CONDITION EXPLAINS THE LOSSES YET."
-                     if not hits else
-                     "%d condition(s) survive FDR correction." % len(hits)),
-        "worst_conditions": [dict(x, message=msg(x)) for x in worst],
-        "best_conditions": [dict(x, message=msg(x)) for x in best],
-        "all_splits": splits,
-        "verdict": ("A survivor here is a HYPOTHESIS for the next pre-registered "
-                    "test. It does not move the current kill line, and it may never "
-                    "be used to justify a trade on its own."),
-    }
-    EXPLAIN_CACHE.update({"at": now, "data": data})
-    return data
-
-
-# ============ v7.4 — TEST TWO: THE FILTERED VARIANT ==========================
-#  The diagnosis above found the two worst conditions. Test Two asks the obvious
-#  next question, and it is frozen HERE, before any of its data exists:
-#
-#      "If we skip bets made in a DOWNTREND and skip London hours,
-#       does the 15m REV2 family clear 52.08% forward?"
-#
-#  FROZEN NOW. Data starts 2026-11-29T15:00:00Z. Nothing before that counts.
-#  SAME kill line as Test One. Same no-rescue clause. Same paper-only rule.
-T2_FREEZE_TS = 1795964400        # 2026-11-29T15:00:00Z
-T2_VERSION = "test2-1.0"
-T2_CELLS = [
-    {"asset": "BTCUSDT",  "tf": "15m", "rule": "REV2"},
-    {"asset": "SOLUSDT",  "tf": "15m", "rule": "REV2"},
-    {"asset": "LINKUSDT", "tf": "15m", "rule": "REV2"},
-]
-T2_TREND_LOOK = 20          # bars used to judge the prevailing trend
-T2_TREND_SKIP = "down"      # skip bets made while the 20-bar trend is down
-T2_SKIP_LONDON = (8, 13)    # skip signals closing between 08:00 and 13:00 UTC
-T2_MIN_PAYOUT = 90.0
-T2_BAR_PAYOUT = 92.0
-T2_BAR_WIN = 100.0 / (1.0 + T2_BAR_PAYOUT / 100.0)
-T2_N_FULL = 400
-T2_LIVE_TARGET = 53.5
-T2_CACHE = {"at": 0.0, "book": None}
-
-
-def _t2_book(step=120, want=1200):
-    """Grade only the bets that survive the two filters."""
-    import time as _tt
-    rows = []
-    for cell in T2_CELLS:
-        sym, tf, rule = cell["asset"], cell["tf"], cell["rule"]
-        per = FWD_TF_S[tf]
-        n = int(rule.replace("REV", ""))
-        try:
-            bars = _fwd_fetch(sym, tf, want)
-        except Exception:
-            continue
-        kept = []
-        skipped = {"downtrend": 0, "london": 0}
-        for i in range(len(bars)):
-            if bars[i]["t"] + per <= T2_FREEZE_TS + FWD_SKIP_GUARD_S:
-                continue
-            res, d = _fwd_grade(bars, i, n)
-            if res is None:
-                continue
-            # ---- filter 1: prevailing trend ----
-            trend = None
-            if i >= T2_TREND_LOOK and bars[i - T2_TREND_LOOK]["o"]:
-                trend = 100.0 * (bars[i]["c"] - bars[i - T2_TREND_LOOK]["o"]) / bars[i - T2_TREND_LOOK]["o"]
-            if trend is not None and trend < 0:
-                skipped["downtrend"] += 1
-                continue
-            # ---- filter 2: London hours ----
-            hour = _tt.gmtime(bars[i]["t"] + per).tm_hour
-            if T2_SKIP_LONDON[0] <= hour < T2_SKIP_LONDON[1]:
-                skipped["london"] += 1
-                continue
-            kept.append({"asset": sym, "tf": tf, "rule": rule,
-                         "signal_close_ts": bars[i]["t"] + per,
-                         "dir": "UP" if d > 0 else "DOWN",
-                         "result": res, "trend_pct": trend, "hour_utc": hour})
-        kept.sort(key=lambda r: r["signal_close_ts"])
-        for r in kept[:step]:
-            r["skipped_before"] = skipped
-            rows.append(r)
-    rows.sort(key=lambda r: r["signal_close_ts"])
-    return rows
-
-
-@app.get("/fwd/test2")
-async def fwd_test2(step: int = 120, auth=Depends(verify_secret)):
-    """TEST TWO: the same 15m REV2 family, skipping downtrends and London hours.
-    Frozen 2026-11-29T15:00:00Z. Same kill line as Test One."""
-    from datetime import datetime, timezone
-    import time as _tt
-    step = max(1, min(int(step), 400))
-    now = _tt.time()
-    if T2_CACHE["book"] is not None and now - T2_CACHE["at"] < 20:
-        book = T2_CACHE["book"]
-    else:
-        try:
-            book = await asyncio.to_thread(_t2_book, step)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail="test2 failed: %s" % e)
-        T2_CACHE.update({"at": now, "book": book})
-
-    wins = sum(1 for r in book if r["result"] == "WIN")
-    losses = sum(1 for r in book if r["result"] == "LOSS")
-    flats = sum(1 for r in book if r["result"] == "FLAT")
-    n = wins + losses
-    wp = 100.0 * wins / n if n else 0.0
-    lo, hi = _fwd_wilson(wins, n)
-    bp = _fwd_bootp([1.0 if r["result"] == "WIN" else 0.0
-                     for r in book if r["result"] != "FLAT"]) if n >= 30 else None
-
-    if n < T2_N_FULL:
-        verdict = "TOO_EARLY"
-    elif wp >= T2_LIVE_TARGET and lo > T2_BAR_WIN and bp is not None and bp < 0.05:
-        verdict = "LIVES"
-    elif wp < T2_BAR_WIN or lo <= T2_BAR_WIN:
-        verdict = "DIES"
-    else:
-        verdict = "AMBIGUOUS_EXTEND"
-
-    by_cell = {}
-    for r in book:
-        k = "%s %s %s" % (r["asset"], r["tf"], r["rule"])
-        by_cell.setdefault(k, {"n": 0, "wins": 0, "flats": 0})
-        if r["result"] == "FLAT":
-            by_cell[k]["flats"] += 1
-        else:
-            by_cell[k]["n"] += 1
-            by_cell[k]["wins"] += r["result"] == "WIN"
-    for v in by_cell.values():
-        v["win_pct"] = round(100.0 * v["wins"] / v["n"], 2) if v["n"] else 0.0
-
-    skipped = book[0].get("skipped_before", {}) if book else {}
-
-    return {
-        "ok": True, "version": T2_VERSION, "mode": "pre_registered_test_two",
-        "paper_only": True, "never_fired": True,
-        "frozen_at": datetime.fromtimestamp(T2_FREEZE_TS, timezone.utc).isoformat(),
-        "filters": {"skip": ["prevailing %d-bar trend is DOWN" % T2_TREND_LOOK,
-                             "signal closes between %02d:00 and %02d:00 UTC" % T2_SKIP_LONDON],
-                    "reason": "the two worst conditions surfaced by /fwd/explain"},
-        "bar": {"payout_pct": T2_BAR_PAYOUT, "win_pct": round(T2_BAR_WIN, 2),
-                "min_payout_counted": T2_MIN_PAYOUT},
-        "tally": {"n": n, "wins": wins, "losses": losses, "flats": flats,
-                  "win_pct": round(wp, 2), "ci_lo": round(lo, 2), "ci_hi": round(hi, 2),
-                  "boot_p": bp, "vs_bar_pp": round(wp - T2_BAR_WIN, 2),
-                  "need_n": max(0, T2_N_FULL - n)},
-        "skipped_by_filter": skipped,
-        "verdict": verdict,
-        "by_cell": by_cell,
-        "kill_line": {"judge_at_n": T2_N_FULL,
-                      "lives_if": ">=%.1f%% pooled AND boot p<0.05 AND CI-low > %.2f%%"
-                                  % (T2_LIVE_TARGET, T2_BAR_WIN),
-                      "dies_if": "<%.2f%% pooled OR CI-low <= %.2f%% at n>=%d"
-                                 % (T2_BAR_WIN, T2_BAR_WIN, T2_N_FULL),
-                      "no_rescue_clause": True},
-        "note": "Frozen before any of its own data existed. Paper only.",
-    }
-
-
-
-# ============ v7.6 — TEST THREE: THE UNTESTED-ASSET SCREEN ====================
-#  FROZEN BEFORE ANY SCORING. Do not edit after the first result is read.
-T3_VERSION = "test3-1.0"
-T3_FREEZE_TS = 1795980000        # 2026-11-29T18:00:00Z
-
-# THE UNIVERSE - chosen ONLY because the broker was paying >=90% on them at
-# 2026-11-29T15:20Z (the /payouts/live table), and because they are crypto OTC
-# instruments of the same family as the census. Nothing about their past
-# performance informed this list.
-T3_UNIVERSE = [
-    "BTCUSD_otc", "ETHUSD_otc", "SOL-USD_otc", "BNB-USD_otc",
-    "ADA-USD_otc", "DOGE_otc", "AVAX_otc", "LINK_otc",
-    "LTCUSD_otc", "XRPUSD_otc",
-]
-
-T3_PERIOD = "1h"           # one bar per hour per asset = 24 bets/day/asset max
-T3_RULES = ["REV1", "REV2", "REV3", "REV5", "MOM1", "MOM2", "MOM3", "MOM5"]
-T3_MIN_PAYOUT = 90.0
-T3_BAR_PAYOUT = 92.0
-T3_BAR_WIN = 100.0 / (1.0 + T3_BAR_PAYOUT / 100.0)
-T3_MIN_BARS = 200          # census gate
-T3_N_FULL = 400            # judge at this many pooled graded bets
-T3_LIVE_TARGET = 53.5
-T3_CACHE = {"at": 0.0, "data": None}
-T3_PERIOD_S = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
-               "1h": 3600, "4h": 14400, "1d": 86400}
-
-
-def _t3_sgn(x):
-    return 1 if x > 0 else (-1 if x < 0 else 0)
-
-
-def _t3_rule_dir(bars, i, rule):
-    """MOMn = sgn(close[i] - open[i-n+1]); REVn = -MOMn. Identical to the census."""
-    n = int(rule[-1])
-    kind = rule[:-1]
-    j = i - n + 1
-    if j < 0:
-        return 0
-    m = _t3_sgn(bars[i]["c"] - bars[j]["o"])
-    return m if kind == "MOM" else -m
-
-
-async def _t3_fetch(asset, count=400):
-    """Broker candles for an OTC instrument - the SAME pattern as /candles,
-    which is already proven in production. Oldest-first, closed bars only."""
-    import time as _tt
-    per_s = T3_PERIOD_S[T3_PERIOD]
-    now = int(_tt.time())
-    client = _new_client()
-    try:
-        await asyncio.wait_for(client.connect(), timeout=25)
-        rows = await asyncio.wait_for(
-            client.get_candles(asset, T3_PERIOD, count=max(10, min(count, 500))),
-            timeout=35)
-    finally:
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
-    out = []
-    for c in rows or []:
-        try:
-            t = int(c.timestamp.timestamp())
-        except Exception:
-            continue
-        out.append({"t": t, "o": float(c.open), "h": float(c.high),
-                    "l": float(c.low), "c": float(c.close), "v": float(c.volume)})
-    out.sort(key=lambda b: b["t"])
-    return [b for b in out if b["t"] + per_s <= now]
-
-
-async def _t3_build(count=400):
-    """Score every (asset, rule) cell on the broker history. This is the SCREEN,
-    not the forward verdict."""
-    cells = []
-    for asset in T3_UNIVERSE:
-        try:
-            bars = await _t3_fetch(asset, count)
-        except Exception as e:
-            cells.append({"asset": asset, "rule": None, "error": repr(e)[:140],
-                          "bars": 0, "n": 0, "win_pct": None})
-            continue
-        nbars = len(bars)
-        for rule in T3_RULES:
-            wins = tot = flats = 0
-            for i in range(nbars - 1):
-                d = _t3_rule_dir(bars, i, rule)
-                if d == 0:
-                    continue
-                o, c = bars[i + 1]["o"], bars[i + 1]["c"]
-                if c == o:
-                    flats += 1
-                    continue
-                tot += 1
-                wins += 1 if ((c > o) == (d > 0)) else 0
-            wp = 100.0 * wins / tot if tot else None
-            lo, hi = _fwd_wilson(wins, tot)
-            cells.append({
-                "asset": asset, "rule": rule, "bars": nbars,
-                "n": tot, "wins": wins, "flats": flats,
-                "win_pct": round(wp, 2) if wp is not None else None,
-                "ci_lo": round(lo, 2), "ci_hi": round(hi, 2),
-                "g1_census": nbars >= T3_MIN_BARS,
-                "g4_payout": bool(wp is not None and wp >= T3_BAR_WIN),
-                "g5_conf": bool(tot and lo >= T3_BAR_WIN),
-            })
-        await asyncio.sleep(1.0)          # be a good citizen with the broker
-    return cells
-
-
-@app.get("/fwd/test3")
-async def fwd_test3(refresh: int = 0, auth=Depends(verify_secret)):
-    """TEST THREE: the screen of assets that were never examined.
-
-    HONEST LABELLING: this endpoint reports an IN-SAMPLE census across many cells,
-    which is a SCREEN - it is NOT evidence and it is NOT a verdict. With
-    len(universe) x 8 cells, several will clear the bar by luck alone. The only
-    thing that can turn any of it into a claim is forward data gathered after
-    T3_FREEZE_TS, judged by the same kill line as every other test here.
-    """
-    import time as _t
-    now = _t.time()
-    if refresh == 0 and T3_CACHE["data"] is not None and now - T3_CACHE["at"] < 300:
-        data = T3_CACHE["data"]
-    else:
-        try:
-            cells = await _t3_build(400)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail="test3 failed: %s" % e)
-        tested = [c for c in cells if c.get("win_pct") is not None and c.get("n", 0) >= 50]
-        passing = [c for c in tested if c["g5_conf"]]
-        above_raw = [c for c in tested if c["g4_payout"]]
-        data = {
-            "ok": True, "version": T3_VERSION, "mode": "test_three_screen",
-            "paper_only": True, "never_fired": True,
-            "frozen_at": datetime.fromtimestamp(T3_FREEZE_TS, timezone.utc).isoformat(),
-            "universe": T3_UNIVERSE,
-            "universe_rule": ("chosen only because the broker paid >=90% on them at "
-                              "2026-11-29T15:20Z, and committed before any scoring"),
-            "period": T3_PERIOD, "rules": T3_RULES,
-            "bar": {"payout_pct": T3_BAR_PAYOUT, "win_pct": round(T3_BAR_WIN, 2)},
-            "screen": {
-                "cells_scored": len(tested),
-                "expected_false_positives": round(0.05 * len(tested), 1),
-                "pass_ci_lower_bound": len(passing),
-                "pass_raw_win": len(above_raw),
-                "candidates": sorted(passing, key=lambda c: -c["win_pct"])[:10],
-            },
-            "cells": sorted(tested, key=lambda c: (-(c["win_pct"] or 0)))[:40],
-            "warning": ("THIS IS A SCREEN, NOT A VERDICT. Many cells were compared; "
-                        "some will clear the bar by chance. Nothing here may be "
-                        "traded on. A cell must be pre-registered and then proven on "
-                        "forward data before it means anything."),
-            "kill_line": {"judge_at_n": T3_N_FULL,
-                          "lives_if": ">=%.1f%% pooled forward AND boot p<0.05 AND CI-low > %.2f%%"
-                                      % (T3_LIVE_TARGET, T3_BAR_WIN),
-                          "dies_if": "<%.2f%% pooled OR CI-low <= %.2f%% at n>=%d"
-                                     % (T3_BAR_WIN, T3_BAR_WIN, T3_N_FULL),
-                          "no_rescue_clause": True},
-        }
-        T3_CACHE.update({"at": now, "data": data})
-    return data
-
-
-@app.get("/")
-async def root():
-    return {"status": "TradeClaw bridge v7.6a running (broker-candles+cache+ticker+fadelab+payoutprobe+forwardtest+failover+diagnosis+test2+pricedhistory+test3+p0integrity+test4+test2long+p0persistence)", "demo_mode": IS_DEMO,
-            "payouts_live": "GET /payouts/live?refresh=1 (full broker payout table, 60s cache, READ-ONLY)",
-            "forward_test": "GET /fwd/score (TEST ONE - RETIRED 2026-11-29, results preserved)",
-        "forward_test_4": "GET /fwd/test4 (TEST FOUR - test4-1.0, the instrument-correct test)",
-            "fade_lab": "GET /lab/prereg | GET /lab/score | GET /lab/replay?limit=N | GET /lab/scan?step=N  (READ-ONLY, no DB, no writes)",
-            "candles": "GET /candles?asset=&period=1m|5m|15m|30m|1h|4h|1d|1w&count=10..500 (cached %ss)" % int(float(os.getenv("CANDLE_CACHE_TTL", "60"))),
-            "ticker": "GET /ticker?asset= (broker spot price, cached %ss)" % int(float(os.getenv("TICKER_CACHE_TTL", "15"))),
-            "has_ssid": bool(POCKET_SSID), "uid": POCKET_UID,
-            "adapter": "pocketoptionapi-async",
-            "order_queue": "serial", "confirm": "stream+balance+x2-polls", "resend": "NEVER (no doubles)",
-            "value_gate": "min payout %.0f%% (Amendment #1)" % MIN_PAYOUT_PCT, "payout_cache": len(PAYOUT_CACHE),
-         "p0_repairs": {"instrument_declared": True,
-                        "equal_cell_weighting": True,
-                        "bootstrap_null": "payout bar, one-sided",
-                        "payout_history": (PAYOUT_STORE.status()["backend"]
-                                           if PAYOUT_STORE else "unavailable"),
-                        "postgres": (PG_SINK.status()["backend"]
-                                     if PG_SINK.enabled else "not_configured")}}
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "demo": IS_DEMO, "has_ssid": bool(POCKET_SSID),
-            "ssid_len": len(POCKET_SSID), "uid": POCKET_UID,
-            "adapter": "pocketoptionapi-async"}
-
-@app.get("/assets")
-async def assets():
-    return {"ok": True, "demo": IS_DEMO, "asset_count": len(VALID_SYMBOLS),
-            "assets": sorted(VALID_SYMBOLS)}
-
-@app.get("/payouts")
-async def payouts(auth=Depends(verify_secret)):
-    watch = ["BTCUSD_otc", "ETHUSD_otc", "SOL-USD_otc", "BNB-USD_otc", "ADA-USD_otc",
-             "DOGE_otc", "AVAX_otc", "LINK_otc", "MATIC_otc", "LTCUSD_otc"]
-    return {"ok": True, "min_payout": MIN_PAYOUT_PCT, "cache_size": len(PAYOUT_CACHE),
-            "payouts": {w: PAYOUT_CACHE.get(w) for w in watch}}
-
-# ==== v6.7 — BROKER CANDLES (the mirror, so the brain can see the real chart) ====
-# WHY: the app has always analysed BINANCE candles while the broker prices its own
-# (mostly OTC) series. This door lets the brain read the instrument it actually
-# trades. READ-ONLY: it cannot place, cancel or settle anything.
-#   GET /candles?asset=SOLUSDT&period=5m&count=120
-#     period: 1m 5m 15m 30m 1h 4h 1d 1w   (library TIMEFRAMES)
-#     count : 10..500 (clamped)
-#   -> {"ok":true,"asset":"SOL-USD_otc","period":"5m","count":N,"source":"broker",
-#       "candles":[{"t":iso,"o":..,"h":..,"l":..,"c":..,"v":..}]}
-CANDLE_PERIODS = {"1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"}
-
-# ---- v6.8 CANDLE CACHE (60s default; set CANDLE_CACHE_TTL to change) ----------
-# Serving a warm candle list is FREE (no broker socket). This is what stops the
-# scout from spending its whole budget on handshakes.
-CANDLE_CACHE: dict = {}          # (sym, per, n) -> (fetched_at_epoch, payload)
-CANDLE_CACHE_TTL = float(os.getenv("CANDLE_CACHE_TTL", "60"))
-CANDLE_CACHE_MAX = 500           # safety cap on distinct keys
+    return {"ok": True, "app": "mexzein", "version": "1.7", "pwa": True,
+            "orders": "none - this app has no order path", "bridge": BRIDGE_URL}
 
 
-def _cache_get(key):
-    hit = CANDLE_CACHE.get(key)
-    if not hit:
-        return None
-    fetched_at, payload = hit
-    age = time.time() - fetched_at
-    if age > CANDLE_CACHE_TTL:
-        CANDLE_CACHE.pop(key, None)
-        return None
-    return age, payload
+@app.get("/", response_class=HTMLResponse)
+async def root():
+    return HTMLResponse(INDEX, headers={"Cache-Control": "no-cache"})
 
 
-def _cache_put(key, payload):
-    if len(CANDLE_CACHE) >= CANDLE_CACHE_MAX:
-        # drop the oldest entry (cheap, good enough for a 500-key map)
-        oldest = min(CANDLE_CACHE.items(), key=lambda kv: kv[1][0])[0]
-        CANDLE_CACHE.pop(oldest, None)
-    CANDLE_CACHE[key] = (time.time(), payload)
+# ---------- PWA plumbing ----------
+@app.get("/manifest.webmanifest")
+async def manifest():
+    """INLINED, not read from disk.
+
+    v1.1 shipped a real fault: the manifest, the service worker and the offline
+    page were separate files that never got uploaded. All three 404'd in
+    production, which silently made the app NON-INSTALLABLE while /health still
+    reported ok. Everything the app needs now lives inside this file."""
+    return Response(MANIFEST_JSON, media_type="application/manifest+json")
 
 
-@app.get("/candles")
-async def candles(asset: str, period: str = "5m", count: int = 120,
-                  auth=Depends(verify_secret)):
-    sym = pocket_symbol(asset)          # app symbol -> broker symbol (validated)
-    per = (period or "").strip().lower()
-    if per not in CANDLE_PERIODS:
-        raise HTTPException(status_code=400,
-                            detail="period must be one of %s" % sorted(CANDLE_PERIODS))
-    n = max(10, min(int(count), 500))
+@app.get("/sw.js")
+async def service_worker():
+    """Served from the ROOT with the scope header the spec requires."""
+    return Response(SW_JS, media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache",
+                             "Service-Worker-Allowed": "/"})
 
-    cache_key = (sym, per, n)
-    warm = _cache_get(cache_key)
-    if warm is not None:
-        age, payload = warm
-        return dict(payload, cache="hit", cache_age_s=round(age, 1))
-    client = _new_client()
+
+@app.get("/offline.html", response_class=HTMLResponse)
+async def offline():
+    return HTMLResponse(OFFLINE_HTML)
+
+
+@app.get("/icon-192.png")
+async def icon192(): return _png(ICON_192)
+
+
+@app.get("/icon-512.png")
+async def icon512(): return _png(ICON_512)
+
+
+@app.get("/apple-touch-icon.png")
+async def icon_apple(): return _png(ICON_APPLE)
+
+
+@app.get("/maskable-256.png")
+async def icon_mask(): return _png(ICON_MASK)
+
+
+@app.get("/favicon.ico")
+async def favicon(): return _png(ICON_192)
+
+
+# ---------- read-only data proxies ----------
+@app.get("/api/payouts")
+async def api_payouts(refresh: int = 0):
+    url = BRIDGE_URL + "/payouts/live" + ("?refresh=1" if refresh else "")
     try:
-        await asyncio.wait_for(client.connect(), timeout=25)
-        rows = await asyncio.wait_for(client.get_candles(sym, per, count=n), timeout=35)
-        out = [{"t": c.timestamp.isoformat(), "o": c.open, "h": c.high,
-                "l": c.low, "c": c.close, "v": c.volume} for c in rows]
-        payload = {"ok": True, "asset": sym, "period": per, "count": len(out),
-                   "source": "broker", "candles": out}
-        if out:
-            _cache_put(cache_key, payload)
-        return dict(payload, cache="miss")
-    except asyncio.TimeoutError:
-        raise HTTPException(status_code=504,
-                            detail="broker timeout fetching candles for %s" % sym)
+        async with httpx.AsyncClient(timeout=90) as c:
+            r = await c.get(url, headers=_hdr())
+            return JSONResponse(r.json(), status_code=r.status_code)
     except Exception as e:
-        raise HTTPException(status_code=502,
-                            detail="candles failed for %s: %s" % (sym, e))
-    finally:
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
 
 
-
-# ---- v6.9 /ticker — the GRADER's price, from the same series as the entry ----
-TICKER_CACHE: dict = {}                     # broker symbol -> (fetched_at, price)
-TICKER_CACHE_TTL = float(os.getenv("TICKER_CACHE_TTL", "15"))
-
-
-def _ticker_get(sym):
-    hit = TICKER_CACHE.get(sym)
-    if not hit:
-        return None
-    at, price = hit
-    age = time.time() - at
-    if age > TICKER_CACHE_TTL:
-        TICKER_CACHE.pop(sym, None)
-        return None
-    return age, price
-
-
-@app.get("/ticker")
-async def ticker(asset: str, auth=Depends(verify_secret)):
-    """Latest broker spot price for one asset. Cheap, cached, read-only."""
-    sym = pocket_symbol(asset)
-    warm = _ticker_get(sym)
-    if warm is not None:
-        age, price = warm
-        return {"ok": True, "asset": sym, "price": price, "source": "broker",
-                "cache": "hit", "cache_age_s": round(age, 1)}
-    client = _new_client()
+@app.get("/api/explain")
+async def api_explain(step: int = 60):
+    """WHY is the forward test winning or losing? Read-only diagnosis."""
     try:
-        await asyncio.wait_for(client.connect(), timeout=20)
-        rows = await asyncio.wait_for(client.get_candles(sym, "1m", count=2), timeout=25)
-        if not rows:
-            raise ValueError("broker returned no candles")
-        price = float(rows[0].close)        # library returns newest-first
-        if len(TICKER_CACHE) >= 500:
-            oldest = min(TICKER_CACHE.items(), key=lambda kv: kv[1][0])[0]
-            TICKER_CACHE.pop(oldest, None)
-        TICKER_CACHE[sym] = (time.time(), price)
-        return {"ok": True, "asset": sym, "price": price, "source": "broker", "cache": "miss"}
-    except asyncio.TimeoutError:
-        raise HTTPException(status_code=504, detail="broker timeout fetching ticker for %s" % sym)
+        async with httpx.AsyncClient(timeout=150) as c:
+            r = await c.get(BRIDGE_URL + "/fwd/explain", params={"step": step}, headers=_hdr())
+            return JSONResponse(r.json(), status_code=r.status_code)
     except Exception as e:
-        raise HTTPException(status_code=502, detail="ticker failed for %s: %s" % (sym, e))
-    finally:
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
 
 
-# ══════════════════════════════════════════════════════════════════════════
-# v7.0 — THE FADE LAB  (pre-registered, read-only, paper only)
-# ──────────────────────────────────────────────────────────────────────────
-# THE QUESTION: the broker's 5-minute tape looks mean-reverting. A rule of
-#   "bet AGAINST the direction of the last CLOSED 5m candle"
-# scored 56.5% in-sample (384 trades, 4 markets, 2026-11-17). That was
-# hindsight on the same candles that revealed the pattern, so it proves
-# nothing. This lab collects FORWARD data only, and the verdict rule is
-# fixed here BEFORE any forward row exists.
-#
-# WHAT THIS IS NOT: not a signal service, not an order path, not a brain
-# change. /trade is untouched. Nothing here can place, cancel or settle a
-# trade. It reads two broker candles, writes one paper row, and grades it.
-#
-# PRE-REGISTRATION (frozen, v = FADE-PREREG-1)
-#   UNIVERSE   : SOLUSDT  ETHUSDT  BNBUSDT  ADAUSDT
-#   TIMEFRAME  : 5m closed candles, broker feed only
-#   RULE       : direction = OPPOSITE of the most recent CLOSED 5m candle's
-#                direction. doji (close == open) = SKIP, not a bet.
-#   WINDOW     : the NEXT 5m candle after the signal candle.
-#   OUTCOME    : WIN if that next candle's close moved our way, else LOSS.
-#   TIE        : close == open of the graded candle = FLAT (counted, not hidden)
-#   ENTRY GUARD: a graded candle is only counted if it OPENED after
-#                FADE_FREEZE_TS + 90s. Candles at or before the freeze are
-#                excluded by the CODE, not by trust.
-#   ONE BET    : one bet per market per candle. Never two on one candle.
-#   INDEPENDENCE: the freeze stamp predates every graded candle, so no window
-#                can be re-chosen after an outcome is seen. Re-running the
-#                doors later just walks into new candles.
-#
-# THE KILL LINE (written now, not after the data)
-#   Breakeven at 92% payout = 52.08%.
-#   JUDGE AT  : n >= 200 graded trades.
-#   IT LIVES  : pooled win% >= 54.0%  AND  z vs 52.08% >= +2.00
-#   IT DIES   : pooled win% < 52.08%  OR  z < +1.00 once n >= 200
-#   STILL OPEN: anything between -> extend to n = 400, no peeking, no
-#               slicing the data into flattering thirds.
-#   SECONDARY (reported, never used to rescue a dead primary):
-#               per-market win%, 1m and 15m replicas, payout-adjusted EV.
-#   NO SUBGROUP MAY OVERRIDE THE KILL LINE. If it dies, it dies.
-# ══════════════════════════════════════════════════════════════════════════
-FADE_VERSION = "FADE-PREREG-1"
-FADE_UNIVERSE = ["SOLUSDT", "ETHUSDT", "BNBUSDT", "ADAUSDT"]
-FADE_PERIOD = "5m"
-FADE_PAYOUT = 0.92                    # broker's current crypto payout
-FADE_BREAKEVEN = 1.0 / (1.0 + FADE_PAYOUT)   # 0.5208
-FADE_MIN_AGE_S = 20.0                 # signal candle must have closed >=20s ago
-FADE_MAX_AGE_S = 280.0                # ... and <=280s ago (graded candle is future)
-FADE_STALE_S = 90.0                   # cached candles older than this = unusable
-FADE_MIN_JUDGE_N = 200
-
-# ── WHY THERE IS NO DATABASE AND NO PRE-EXISTING ROWS ────────────────────
-# A log of rows opened from "now" onward would be untouchable, but it needs a
-# table, a key, and 8+ hours before it grades anything. The frozen-timestamp
-# replay gets the same integrity for free and grades its FIRST row the moment
-# it ships: pick a cutoff BEFORE the first forward candle exists, then grade
-# every candle after it straight from the broker's history.
-#
-# THE ONLY WAY THIS CHEATS IS IF FADE_FREEZE_TS IS EVER EDITED. So the number
-# below is copied into this comment, into /lab/prereg, and into CONTRACT.md.
-# It was set 2026-11-17T06:26:25Z (07:26 WAT, Tue Nov 17). The first candle
-# this lab may ever bet on opens 2026-11-17T06:30:00Z. Any row at or before
-# the cutoff is excluded by the code, not by trust.
-#
-#   FADE_FREEZE_TS = 1794896785  ==  2026-11-17T06:26:25Z  ==  07:26 WAT
-FADE_FREEZE_TS = int(os.getenv("FADE_FREEZE_TS", "1794896785"))
-FADE_FREEZE_ISO = None      # filled at import, below
-FADE_SKIP_S = 90.0          # a candle within 90s of the cutoff is skipped (contaminated)
-FADE_MAX_SKEW_S = 6 * 3600  # refuse a market whose clock skew looks impossible
-FADE_MAX_SCAN = 400         # how far back one scan call may look
-FADE_PER_SCAN = 20          # candles per /lab/scan call (each = one broker fetch)
-FADE_MIN_JUDGE_N = 200
-FADE_MEM: dict = {}         # unused placeholder kept so old imports never break
-
-
-async def _fade_candles(sym: str, period: str = None, count: int = 3):
-    """Broker candles, cache-first. Returns (rows, cache_state, cache_age_s)."""
-    per = period or FADE_PERIOD
-    cache_key = (pocket_symbol(sym), per, max(10, min(int(count), 500)))
-    warm = _cache_get(cache_key)
-    if warm is not None:
-        age, payload = warm
-        return payload.get("candles", []), "hit", round(age, 1)
-    client = None
+@app.get("/api/test2")
+async def api_test2(step: int = 120):
+    """The second pre-registered test: REV2 skipping downtrends + London hours."""
     try:
-        client = _new_client()          # INSIDE the try: a bad/expired SSID must
-        await asyncio.wait_for(client.connect(), timeout=25)   # never 500 the door
-        rows = await asyncio.wait_for(
-            client.get_candles(cache_key[0], per, count=cache_key[2]), timeout=35)
-        out = [{"t": c.timestamp.isoformat(), "o": c.open, "h": c.high,
-                "l": c.low, "c": c.close, "v": c.volume} for c in rows]
-        if out:
-            _cache_put(cache_key, {"ok": True, "asset": cache_key[0], "period": per,
-                                   "count": len(out), "source": "broker", "candles": out})
-        return out, "miss", 0.0
+        async with httpx.AsyncClient(timeout=150) as c:
+            r = await c.get(BRIDGE_URL + "/fwd/test2", params={"step": step}, headers=_hdr())
+            return JSONResponse(r.json(), status_code=r.status_code)
     except Exception as e:
-        print("[fade-lab] candle fetch failed for %s: %r" % (cache_key[0], e))
-        return [], "error", -1.0
-    finally:
-        if client is not None:
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
 
 
-FADE_PERIOD_S = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
-                 "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800}
-
-
-def _ct(row):
-    """Parse a candle's open timestamp into an aware UTC datetime."""
-    from datetime import datetime, timezone
-    t = str(row["t"]).replace("Z", "+00:00")
-    d = datetime.fromisoformat(t)
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
-
-
-def _closed_signal(rows, period_s, now, grace=5.0):
-    """THE BUG I ALMOST SHIPPED: the library returns the STILL-FORMING candle
-    first (that is why /ticker can read rows[0].close as the live price). So
-    'the most recent closed candle' is NOT rows[0]. Pick by timestamp: a
-    candle stamped T (open time) is closed once now >= T + period + grace.
-    Returns (closed_rows_newest_first, forming_ts_or_None)."""
-    closed, forming = [], None
-    for r in rows:
-        try:
-            ts = _ct(r)
-        except Exception:
-            continue
-        if (now - ts).total_seconds() >= period_s + grace:
-            closed.append((ts, r))
-        else:
-            if forming is None or ts > forming:
-                forming = ts
-    closed.sort(key=lambda x: x[0], reverse=True)
-    return [r for _, r in closed], (forming.isoformat() if forming else None)
-
-
-def _fade_rule(sig, nxt):
-    """THE RULE, in exactly one place. Returns (verdict_dict, None) or (None, skip_reason).
-    sig = the closed signal candle, nxt = the candle we grade against."""
-    so, sc = float(sig["o"]), float(sig["c"])
-    no, nc = float(nxt["o"]), float(nxt["c"])
-    if sc == so:
-        return None, "doji_signal_skip"
-    sig_dir = "UP" if sc > so else "DOWN"
-    direction = "DOWN" if sig_dir == "UP" else "UP"        # THE FADE
-    if nc == no:
-        return {"signal_dir": sig_dir, "direction": direction, "result": "FLAT",
-                "move_pct": 0.0, "exit_open": no, "exit_close": nc}, None
-    went = "UP" if nc > no else "DOWN"
-    return {"signal_dir": sig_dir, "direction": direction,
-            "result": "WIN" if went == direction else "LOSS",
-            "move_pct": round(100.0 * (nc - no) / no, 5) if no else 0.0,
-            "exit_open": no, "exit_close": nc}, None
-
-
-def _fade_verdict(n, wins):
-    """The kill line, mechanically applied. No discretion, no rescue clauses."""
-    win_pct = (100.0 * wins / n) if n else 0.0
-    z = ((wins / n) - FADE_BREAKEVEN) / (0.5 / (n ** 0.5)) if n else 0.0
-    if n < FADE_MIN_JUDGE_N:
-        return "COLLECTING (%d/%d to the judge line)" % (n, FADE_MIN_JUDGE_N), win_pct, z
-    if win_pct >= 54.0 and z >= 2.0:
-        return "LIVES", win_pct, z
-    if win_pct < 100 * FADE_BREAKEVEN or z < 1.0:
-        return "DIES", win_pct, z
-    return "OPEN — extend to n=400", win_pct, z
-
-
-def _broker_skew_s(rows, period_s, wall_now):
-    """THE 2-HOUR CLOCK WORLD — measured, not assumed.
-    Found 2026-11-17: the broker labels its newest 5m candle with an open time
-    ~1.9 HOURS AHEAD of true UTC (08:20 label at 06:27 real). The bridge has
-    known about a ~2h deal-epoch skew since 2026-08-17 and applied it to DEALS
-    only; candles never got the medicine. Any code that compares a broker
-    candle timestamp against the wall clock is therefore wrong by ~2 hours.
-
-    We take the CONSERVATIVE end (newest candle assumed to have just opened),
-    so `lab_now` never runs ahead of the truth and a still-forming candle can
-    never be graded. A market with no fresh candles yields a negative skew,
-    which fails safe (nothing grades)."""
-    if not rows:
-        return None
-    newest = max(_ct(r).timestamp() for r in rows)
-    # CONSERVATIVE BOUND. The newest candle is STILL FORMING, so true broker
-    # now lies in [newest, newest + period). We take the EARLIEST end and then
-    # subtract one more period of safety. This can only ever make us grade a
-    # candle LATER than reality — never catch a half-formed one mid-flight.
-    return (newest - wall_now.timestamp()) - float(period_s)
-
-
-
-
-def _lab_now(wall_now, skew):
-    """Broker-clock 'now'. Wall clock + measured skew."""
-    from datetime import timedelta
-    return wall_now + timedelta(seconds=skew)
-
-
-@app.get("/lab/prereg")
-async def lab_prereg():
-    """The frozen pre-registration. Public: nothing here is secret."""
-    from datetime import datetime, timezone
-    freeze_iso = datetime.fromtimestamp(FADE_FREEZE_TS, timezone.utc).isoformat()
-    return {
-        "ok": True,
-        "version": FADE_VERSION,
-        "status": "FROZEN BEFORE ITS FIRST ROW EXISTED — moving the freeze stamp voids every row",
-        "question": "Does the broker's 5m tape mean-revert, forward, out of sample?",
-        "frozen_at": freeze_iso,
-        "frozen_at_wat": "2026-11-17 07:26 WAT (Tue)",
-        "first_candle_it_may_bet_on": "2026-11-17T06:30:00Z",
-        "freeze_stamp_is_in_the_code": "FADE_FREEZE_TS = 1794896785 (see file header block)",
-        "universe": FADE_UNIVERSE,
-        "period": FADE_PERIOD,
-        "rule": "direction = OPPOSITE of the most recent CLOSED 5m candle; doji = SKIP",
-        "outcome": "WIN if the next 5m candle closes on our side; close==open = FLAT (counted)",
-        "skip_near_freeze_within_s": FADE_SKIP_S,
-        "one_bet_per_candle_per_market": True,
-        "payout": FADE_PAYOUT,
-        "breakeven_pct": round(100 * FADE_BREAKEVEN, 2),
-        "judge_at_n": FADE_MIN_JUDGE_N,
-        "lives_if": "win% >= 54.0 AND z vs breakeven >= +2.00",
-        "dies_if": "win% < 52.08 OR z < +1.00 at n >= 200",
-        "ambiguous_if": "anything between -> extend to n=400, no peeking",
-        "no_subgroup_may_rescue": True,
-        "in_sample_seed": {"win_pct": 56.5, "n": 384, "z_vs_breakeven": 1.75,
-                           "direction_match_pct": 42.1, "z_vs_coin": -3.13,
-                           "note": "hindsight on the candles that revealed the pattern — proves nothing"},
-        "doors": {
-            "GET /lab/replay?limit=N": "grade the LAST N candles after the freeze (check on it later)",
-            "GET /lab/scan?step=N": "grade the NEXT N candles after the freeze, walking forward",
-            "GET /lab/score": "the forward tally + verdict on everything scanned so far",
-        },
-        "independence_note": "Each /lab/scan step is a NEW 5m candle that did not exist "
-                             "when the freeze was stamped. Nothing in the window can be "
-                             "re-chosen after seeing an outcome.",
-    }
-
-
-@app.get("/lab/replay")
-async def lab_replay(limit: int = 20, market: str = "", auth=Depends(verify_secret)):
-    """PRECOMMITTED REPLAY: grade the LAST `limit` finished candles that sit
-    strictly after the freeze stamp. Read-only, no writes, no state."""
-    from datetime import datetime, timezone
-    wall_now = datetime.now(timezone.utc)
-    per_s = FADE_PERIOD_S[FADE_PERIOD]
-    limit = max(1, min(int(limit), 120))
-    markets = [market] if market else FADE_UNIVERSE
-    out, skips, clocks = [], [], {}
-    for mkt in markets:
-        rows, cache_state, cache_age = await _fade_candles(mkt, FADE_PERIOD, FADE_MAX_SCAN)
-        if not rows:
-            skips.append({"market": mkt, "why": "no_candles", "cache": cache_state})
-            continue
-        skew = _broker_skew_s(rows, per_s, wall_now)
-        if skew is None or abs(skew) > FADE_MAX_SKEW_S:
-            skips.append({"market": mkt, "why": "bad_clock_skew", "skew_s": skew})
-            continue
-        now = _lab_now(wall_now, skew)
-        # THE MIXED-CLOCK TRAP: FADE_FREEZE_TS is wall clock; candle labels are
-        # broker clock (~+1.9h). Comparing them raw lets PRE-freeze candles leak
-        # in and quietly inflates the book. Convert the freeze into broker clock.
-        freeze_in_broker_clock = FADE_FREEZE_TS + skew + per_s
-        clocks[pocket_symbol(mkt)] = round(skew, 1)
-        closed, forming = _closed_signal(rows, per_s, now)
-        closed.sort(key=_ct)                      # oldest first
-        rows_out = []
-        for i in range(1, len(closed)):
-            sig, nxt = closed[i - 1], closed[i]
-            sig_open_epoch = _ct(sig).timestamp()
-            # the graded candle must OPEN after the freeze (+ skip margin)
-            if _ct(nxt).timestamp() <= freeze_in_broker_clock + FADE_SKIP_S:
-                continue
-            verdict, why = _fade_rule(sig, nxt)
-            if verdict is None:
-                skips.append({"market": mkt, "candle": sig["t"], "why": why})
-                continue
-            rows_out.append({
-                "market": pocket_symbol(mkt), "signal_candle_ts": sig["t"],
-                "graded_candle_ts": nxt["t"], **verdict,
-            })
-        out.extend(rows_out[-limit:])
-        await asyncio.sleep(1.0)
-    wins = sum(1 for r in out if r["result"] == "WIN")
-    losses = sum(1 for r in out if r["result"] == "LOSS")
-    n = wins + losses
-    v, wp, z = _fade_verdict(n, wins)
-    return {"ok": True, "version": FADE_VERSION, "mode": "precommitted_replay",
-            "frozen_at": datetime.fromtimestamp(FADE_FREEZE_TS, timezone.utc).isoformat(),
-            "broker_clock_skew_s": clocks,
-            "wall_now": wall_now.isoformat(),
-            "candles": out, "skips": skips,
-            "tally": {"n": n, "wins": wins, "losses": losses,
-                      "flats": sum(1 for r in out if r["result"] == "FLAT"),
-                      "win_pct": round(wp, 2), "z_vs_breakeven": round(z, 2),
-                      "ev_per_dollar_at_92": round(wp/100*FADE_PAYOUT - (1 - wp/100), 4) if n else 0.0},
-            "verdict": v}
-
-
-@app.get("/lab/scan")
-async def lab_scan(step: int = 20, auth=Depends(verify_secret)):
-    """WALK FORWARD: grade the FIRST `step` finished candles after the freeze.
-    Each new step is a candle that did not exist at the freeze. No DB needed:
-    the broker's own history is the immutable log, and the freeze stamp is
-    what stops anyone re-picking a friendlier window."""
-    from datetime import datetime, timezone
-    wall_now = datetime.now(timezone.utc)
-    per_s = FADE_PERIOD_S[FADE_PERIOD]
-    step = max(1, min(int(step), FADE_PER_SCAN))
-    book = []
-    for mkt in FADE_UNIVERSE:
-        rows, cache_state, cache_age = await _fade_candles(mkt, FADE_PERIOD, FADE_MAX_SCAN)
-        if not rows:
-            continue
-        skew = _broker_skew_s(rows, per_s, wall_now)
-        if skew is None or abs(skew) > FADE_MAX_SKEW_S:
-            continue
-        now = _lab_now(wall_now, skew)
-        freeze_in_broker_clock = FADE_FREEZE_TS + skew + per_s
-        closed, _f = _closed_signal(rows, per_s, now)
-        closed.sort(key=_ct)
-        kept = []
-        for i in range(1, len(closed)):
-            sig, nxt = closed[i - 1], closed[i]
-            if _ct(nxt).timestamp() <= freeze_in_broker_clock + FADE_SKIP_S:
-                continue
-            verdict, why = _fade_rule(sig, nxt)
-            if verdict is None:
-                continue
-            kept.append({"market": pocket_symbol(mkt), "signal_candle_ts": sig["t"],
-                         "graded_candle_ts": nxt["t"], **verdict})
-        book.extend(kept[:step])          # the FIRST `step` after the freeze
-        await asyncio.sleep(1.0)
-    wins = sum(1 for r in book if r["result"] == "WIN")
-    losses = sum(1 for r in book if r["result"] == "LOSS")
-    n = wins + losses
-    v, wp, z = _fade_verdict(n, wins)
-    return {"ok": True, "version": FADE_VERSION, "mode": "forward_scan",
-            "frozen_at": datetime.fromtimestamp(FADE_FREEZE_TS, timezone.utc).isoformat(),
-            "step_per_market": step, "candles": book,
-            "tally": {"n": n, "wins": wins, "losses": losses,
-                      "flats": sum(1 for r in book if r["result"] == "FLAT"),
-                      "win_pct": round(wp, 2), "z_vs_breakeven": round(z, 2)},
-            "verdict": v,
-            "note": "More 5m candles are not yet available past the end of this window; "
-                    "call /lab/score later and the same rule walks into the new ones."}
-
-
-@app.get("/lab/score")
-async def lab_score(auth=Depends(verify_secret)):
-    """THE VERDICT DOOR. Runs the frozen rule over every finished candle after
-    the freeze and reports the tally. No state, no DB, no re-chosen window."""
-    from datetime import datetime, timezone
-    wall_now = datetime.now(timezone.utc)
-    per_s = FADE_PERIOD_S[FADE_PERIOD]
-    book, per_market, clocks = [], {}, {}
-    for mkt in FADE_UNIVERSE:
-        rows, cache_state, cache_age = await _fade_candles(mkt, FADE_PERIOD, FADE_MAX_SCAN)
-        if not rows:
-            per_market[pocket_symbol(mkt)] = {"error": "no_candles", "cache": cache_state}
-            continue
-        skew = _broker_skew_s(rows, per_s, wall_now)
-        if skew is None or abs(skew) > FADE_MAX_SKEW_S:
-            per_market[pocket_symbol(mkt)] = {"error": "bad_clock_skew", "skew_s": skew}
-            continue
-        now = _lab_now(wall_now, skew)
-        # THE MIXED-CLOCK TRAP: FADE_FREEZE_TS is wall clock; candle labels are
-        # broker clock (~+1.9h). Comparing them raw lets PRE-freeze candles leak
-        # in and quietly inflates the book. Convert the freeze into broker clock.
-        freeze_in_broker_clock = FADE_FREEZE_TS + skew + per_s
-        clocks[pocket_symbol(mkt)] = round(skew, 1)
-        closed, _f = _closed_signal(rows, per_s, now)
-        closed.sort(key=_ct)
-        w = l = f = 0
-        for i in range(1, len(closed)):
-            sig, nxt = closed[i - 1], closed[i]
-            if _ct(nxt).timestamp() <= freeze_in_broker_clock + FADE_SKIP_S:
-                continue
-            verdict, why = _fade_rule(sig, nxt)
-            if verdict is None:
-                continue
-            book.append(verdict)
-            if verdict["result"] == "WIN":
-                w += 1
-            elif verdict["result"] == "LOSS":
-                l += 1
-            else:
-                f += 1
-        nn = w + l
-        per_market[pocket_symbol(mkt)] = {"n": nn, "wins": w, "losses": l, "flats": f,
-                                          "win_pct": round(100.0 * w / nn, 1) if nn else 0.0}
-        await asyncio.sleep(1.0)
-    wins = sum(1 for r in book if r["result"] == "WIN")
-    losses = sum(1 for r in book if r["result"] == "LOSS")
-    flats = sum(1 for r in book if r["result"] == "FLAT")
-    n = wins + losses
-    v, wp, z = _fade_verdict(n, wins)
-    return {"ok": True, "version": FADE_VERSION, "mode": "frozen_replay_score",
-            "frozen_at": datetime.fromtimestamp(FADE_FREEZE_TS, timezone.utc).isoformat(),
-            "forward_book": {"n_graded": n, "wins": wins, "losses": losses,
-                             "flats_counted_separately": flats,
-                             "win_pct": round(wp, 2)},
-            "breakeven_pct": round(100 * FADE_BREAKEVEN, 2),
-            "z_vs_breakeven": round(z, 2),
-            "ev_per_dollar_at_92": round(wp / 100 * FADE_PAYOUT - (1 - wp / 100), 4) if n else 0.0,
-            "judge_at_n": FADE_MIN_JUDGE_N,
-            "verdict": v,
-            "per_market": per_market,
-            "broker_clock_skew_s": clocks,
-            "honesty": "Every candle graded here opened AFTER the freeze stamp printed "
-                       "in this response and in /lab/prereg. Flats are shown, not buried. "
-                       "Nothing was re-chosen after seeing an outcome."}
-
-
-_UA = "Mozilla/5.0 (Linux; Android 11; SM-G715U1) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36"
-
-
-async def _order_socket_once(asset, action, want_cmd, amount, duration):
-    """One order attempt over one raw socket.
-    Returns ((deal_id, open_ts, how), None)  -> broker confirmed via stream/balance
-            (None, refusal_text)             -> broker said failopenOrder
-            (None, None)                     -> broker stayed silent (window expired)
-    Hard failures (auth/socket) raise HTTPException."""
-    import asyncio as _a, json as _j, time as _t, re as _re
-    _ws_connect, kw = _ws_connect_kwargs()
-    req_id = str(int(_t.time() * 1000))
-    order_msg = ('42["openOrder",{"asset":"%s","amount":%g,"action":"%s",'
-                 '"isDemo":1,"requestId":"%s","optionType":100,"time":%d}]'
-                 % (asset, amount, action, req_id, duration))
-    async with _ws_connect(_AUTH_URI, open_timeout=15, close_timeout=5, **kw) as ws:
-        await _a.wait_for(ws.recv(), 15)          # 0{sid}
-        await ws.send("40")
-        await _a.wait_for(ws.recv(), 15)          # 40{sid}
-        await ws.send(_auth_frame())
-
-        # 1) successauth, then up to 4s for a balance frame (arms the
-        #    balance-drop backup).
-        loop = _a.get_event_loop()
-        pre_balance = None
-        authed = False
-        auth_deadline = loop.time() + 12
-        bal_grab_until = None
-        while True:
-            now = loop.time()
-            hard = auth_deadline if bal_grab_until is None else min(auth_deadline, bal_grab_until)
-            if now >= hard:
-                break
-            try:
-                msg = await _a.wait_for(ws.recv(), hard - now)
-            except _a.TimeoutError:
-                break
-            s = msg if isinstance(msg, str) else msg.decode("utf-8", "replace")
-            if s == "2":
-                await ws.send("3"); continue
-            if "notauthorized" in s.lower():
-                raise HTTPException(status_code=502, detail="Key rejected (NotAuthorized) - refresh demoSessionId")
-            if s.startswith("[["):
-                # updateAssets binary blob (full asset table) -> harvest live payouts
-                try:
-                    for _r in _j.loads(s):
-                        if isinstance(_r, list) and len(_r) > 6 and isinstance(_r[1], str):
-                            try:
-                                PAYOUT_CACHE[_r[1]] = float(_r[5])
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
-                continue
-            if "successauth" in s:
-                authed = True
-                bal_grab_until = loop.time() + 4
-                continue
-            if authed and ("successupdateBalance" in s or "updateBalance" in s):
-                m = _re.search(r'"balance":\s*([0-9.]+)', s)
-                if m:
-                    try:
-                        pre_balance = float(m.group(1))
-                        break
-                    except Exception:
-                        pass
-        if not authed:
-            raise HTTPException(status_code=502,
-                detail="Auth handshake stalled (check key / try again)")
-
-        # ---- AMENDMENT #1 VALUE GATE: payout floor BEFORE any order is sent ----
-        _p = PAYOUT_CACHE.get(asset)
-        if _p is not None and _p < MIN_PAYOUT_PCT:
-            print("[GATE] %s payout %.0f%% < %.0f%% -> REFUSED pre-flight" % (asset, _p, MIN_PAYOUT_PCT))
-            return None, ("VALUE-GATE-REFUSAL: %s live payout %.0f%% below the %.0f%% floor - trade skipped BEFORE any order was sent (Amendment #1, Data Night 2026-08-16)"
-                          % (asset, _p, MIN_PAYOUT_PCT))
-        t0 = _t.time()
-        await ws.send(order_msg)
-
-        # 2) stream window: opened-deals event (primary), balance drop (backup),
-        #    failopenOrder (fast, honest refusal)
-        deadline = loop.time() + 12
-        last = None
-        refusal = None
-        while loop.time() < deadline:
-            try:
-                msg = await _a.wait_for(ws.recv(), deadline - loop.time())
-            except _a.TimeoutError:
-                break
-            s = msg if isinstance(msg, str) else msg.decode("utf-8", "replace")
-            if s == "2":
-                await ws.send("3"); continue
-            if "failopenOrder" in s:
-                # the reason rides in a binary attachment frame; grab it if cheap
-                extra = ""
-                try:
-                    nxt = await _a.wait_for(ws.recv(), 2)
-                    if isinstance(nxt, (bytes, bytearray)):
-                        txt = "".join(chr(b) if 32 <= b < 127 else "." for b in nxt)
-                        extra = " | raw:" + txt[:120]
-                except Exception:
-                    pass
-                refusal = s[:300] + extra
-                break
-            if "updateOpenedDeals" in s:
-                last = "opened"; continue
-            if "successupdateBalance" in s or "updateBalance" in s:
-                m = _re.search(r'"balance":\s*([0-9.]+)', s)
-                if m and pre_balance is not None:
-                    try:
-                        if float(m.group(1)) <= pre_balance - amount * 0.99:
-                            return (req_id, t0, "balance-drop"), None
-                    except Exception:
-                        pass
-                continue
-            if "error" in s.lower() or '"fail' in s.lower():
-                raise HTTPException(status_code=502, detail="Broker refused order: %s" % s[:300])
-            if s.startswith('[{"id"') and last == "opened":
-                last = None
-                try:
-                    opened = _j.loads(s)
-                except Exception:
-                    continue
-                for d in opened:
-                    if (d.get("asset") == asset and d.get("command") == want_cmd):
-                        # v6.6: three clock worlds here too (same +2h skew medicine)
-                        _ts = float(d.get("openTimestamp", 0))
-                        _dt = min(abs(_ts - t0), abs(_ts - 7200 - t0), abs(_ts + 7200 - t0))
-                        if _dt < 120:
-                            return (str(d.get("id")), _ts, "opened-deals"), None
-        return None, refusal
-
-
-async def _poll_for_deal(asset, want_cmd, amount, t0):
-    """Fresh-connection check of the broker's OPEN list. Immune to the
-    event-stealing that parallel sessions cause (mirror /deals, balance).
-    Returns (deal_tuple, "found") | (None, "absent") | (None, "unknown").
-    "unknown" = the CHECK ITSELF failed (broker throttling connections) -
-    that must never be read as 'the deal does not exist'."""
+@app.get("/api/forward")
+async def api_forward(step: int = 60):
     try:
-        snap = await _fetch_deals_snapshot(need_closed=False)
-    except Exception:
-        return None, "unknown"
-    for d in snap.get("opened", []):
-        if (d.get("asset") != asset or d.get("command") != want_cmd
-                or float(d.get("amount", -1)) != float(amount)):
-            continue
-        # v6.6 (2026-08-26, ladder-patience surgery): THREE CLOCK WORLDS —
-        # the same medicine the app mirror got Monday 2026-08-17. The broker
-        # roughly stamps deal epochs ~2h AHEAD of UTC; with the old 240s RAW
-        # window this matcher was blind to the skew world and almost every
-        # healthy deal fell through to the ladder ("zero trace" lies). The
-        # closest of the three plausible clock worlds wins.
-        ts = float(d.get("openTimestamp", 0))
-        dt = abs(ts - t0)
-        dt = min(dt, abs(ts - 7200 - t0))
-        dt = min(dt, abs(ts + 7200 - t0))
-        if dt < 240:
-            return (str(d.get("id")), ts, "deals-poll"), "found"
-    return None, "absent"
-
-
-async def _raw_open_order(asset: str, direction: str, amount: float, duration: int):
-    """Place the order ONCE and prove (or disprove) it broker-side.
-
-    v6.4 HARD RULE: NEVER re-send. Today's proof: the weekend broker stamps
-    deals 40-60s LATE, so v6.3's "one clean re-send" DOUBLED real trades
-    (paired deals ~40s apart all over the tape). One signal = one order.
-
-    Also: the broker now throttles our socket connections when we check too
-    often. A failed check is UNKNOWN, not "absent".
-
-    v6.6 LADDER-PATIENCE (2026-08-26, owner-approved Floor-1 finishing touch):
-    the old ladder checked the open list 2x over ~12s before shouting
-    "truly NOT placed" — but the broker stamps live deals ~15-30s late, so
-    the whistle cried wolf on deals that truly lived (ghost-adoption kept
-    mopping up after it all week). Now: 3 checks across ~27s
-    (immediately, +10s, +27s), and the "truly NOT placed" verdict requires
-    all THREE checks healthy-empty. Worst-case added latency ~25s only on
-    the failure path; success paths return as fast as before.
-    """
-    import asyncio as _a, time as _t
-    action = "call" if direction.upper() in ("BUY", "CALL") else "put"
-    want_cmd = 0 if action == "call" else 1
-    t0 = _t.time()
-    refusal = None
-    healthy_empty = 0
-    unknown = 0
-    try:
-        print("[TRADE] single send: %s %s" % (action, asset))
-        res, refusal = await _order_socket_once(asset, action, want_cmd, amount, duration)
-        if res:
-            return res
-        if refusal and refusal.startswith("VALUE-GATE-REFUSAL"):
-            raise HTTPException(status_code=502, detail="Broker refused order: %s" % refusal[:300])
-        for i in range(3):
-            if i == 1:
-                await _a.sleep(10)
-            elif i == 2:
-                await _a.sleep(17)
-            hit, state = await _poll_for_deal(asset, want_cmd, amount, t0)
-            if hit:
-                return hit
-            if state == "absent":
-                healthy_empty += 1
-            else:
-                unknown += 1
-    except HTTPException:
-        raise
+        async with httpx.AsyncClient(timeout=120) as c:
+            r = await c.get(BRIDGE_URL + "/fwd/score", params={"step": step}, headers=_hdr())
+            return JSONResponse(r.json(), status_code=r.status_code)
     except Exception as e:
-        raise HTTPException(status_code=502, detail="Broker socket error: %s: %s" % (type(e).__name__, e))
-    if refusal:
-        raise HTTPException(status_code=502,
-            detail="Broker refused order: %s" % refusal[:300])
-    if healthy_empty >= 3 and unknown == 0:
-        raise HTTPException(status_code=502,
-            detail="truly NOT placed: broker's open list checked %dx clean over ~27s (patience v6.6), zero trace of %s" % (healthy_empty, asset))
-    raise HTTPException(status_code=502,
-        detail="UNKNOWN: %s order SENT ONCE; broker silent and %d checks unreliable (throttled) - watch Pocket Option; the mirror will claim it if real. NO re-send was made (never doubles)" % (asset, unknown))
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
 
 
-def _trim_deal(d):
-    keys = ("id", "asset", "amount", "profit", "command", "percentProfit",
-            "percentLoss", "openPrice", "closePrice", "openTimestamp",
-            "closeTimestamp", "openTime", "closeTime")
-    return {k: d.get(k) for k in keys}
-
-@app.get("/deals")
-async def deals(auth=Depends(verify_secret)):
-    """Return the broker's recent OPENED and CLOSED demo deals (the mirror's truth source)."""
-    if not POCKET_SSID:
-        raise HTTPException(status_code=503, detail="Demo SSID is not configured")
-    try:
-        found = await _fetch_deals_snapshot()
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=502, detail="Deals fetch failed: %s: %s" % (type(e).__name__, e))
-    return {"ok": True,
-            "opened": [_trim_deal(d) for d in found["opened"][:60]],
-            "closed": [_trim_deal(d) for d in found["closed"][:60]]}
-
-@app.get("/balance")
-async def balance(auth=Depends(verify_secret)):
-    if not POCKET_SSID:
-        raise HTTPException(status_code=503, detail="Demo SSID is not configured")
-    client = _new_client()
-    try:
-        if not await client.connect():
-            raise HTTPException(status_code=502,
-                detail="Pocket Option connection failed (key expired? Grab a fresh demoSessionId)")
-        result = await client.get_balance()
-        return {"ok": True,
-                "balance": result.model_dump() if hasattr(result, "model_dump") else str(result),
-                "demo": IS_DEMO}
-    except HTTPException:
-        raise
-    except Exception as e:
-        import traceback; traceback.print_exc()
-        raise HTTPException(status_code=502, detail="Bridge error: %s: %s" % (type(e).__name__, e))
-    finally:
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
-
-@app.post("/trade")
-async def trade(req: TradeRequest, auth=Depends(verify_secret)):
-    if not POCKET_SSID:
-        raise HTTPException(status_code=503, detail="Demo SSID is not configured")
-    asset = pocket_symbol(req.asset)   # clear 400 if invalid
-    direction = "CALL" if req.direction.upper() in ("BUY", "CALL") else "PUT"
-    amount = max(1.0, float(req.amount))
-    duration = int(req.duration) if req.duration in (60, 120, 180, 300, 600, 900, 1800) else 60
-
-    # One order at a time. If another order is mid-flight, wait in line;
-    # if the line is too long, refuse cleanly BEFORE sending anything to
-    # the broker (never a phantom trade).
-    if ORDER_LOCK.locked():
-        print("[TRADE] queue: waiting up to %ds for %s %s" % (QUEUE_WAIT_SECONDS, direction, asset))
-        try:
-            await asyncio.wait_for(ORDER_LOCK.acquire(), timeout=QUEUE_WAIT_SECONDS)
-        except asyncio.TimeoutError:
-            raise HTTPException(status_code=429,
-                detail="Bridge busy with another order - signal skipped, NO broker order was sent")
-    else:
-        await ORDER_LOCK.acquire()
-    try:
-        print("[TRADE] %s %s $%.2f %ds" % (direction, asset, amount, duration))
-        deal_id, opened_ts, how = await _raw_open_order(asset, direction, amount, duration)
-        print("[TRADE] CONFIRMED by broker (%s), deal id: %s" % (how, deal_id))
-    finally:
-        ORDER_LOCK.release()
-    return {"success": True, "real": True, "order_id": deal_id,
-            "asset": asset, "direction": direction,
-            "amount": amount, "duration": duration,
-            "confirmed": how, "openTimestamp": opened_ts}
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
