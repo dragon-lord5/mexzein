@@ -1,8 +1,8 @@
 # 🫀 MEXZEIN — HEARTBEAT
 
-**Last beat:** `2026-12-18T00:50:59Z`  
+**Last beat:** `2026-12-18T01:50:08Z`  
 **First beat:** `2026-11-29T09:21:40Z`  
-**Beats recorded:** 303 · **failures:** 119
+**Beats recorded:** 304 · **failures:** 119
 
 *Rewritten every hour by the heart. The full history lives in
 `heartbeat/LEDGER.csv` and in the git history behind it.*
@@ -29,20 +29,20 @@
 
 ## 💰 LIVE PAYOUTS
 
-**29 of 101 crypto OTC assets pay 90%+ right now.**
+**27 of 101 crypto OTC assets pay 90%+ right now.**
 
 | asset | payout | needs to win | tradable |
 |---|---|---|---|
-| ADA | **92%** | 52.08% | ✅ yes |
 | BTC | **92%** | 52.08% | ✅ yes |
-| SOL | **92%** | 52.08% | ✅ yes |
-| BNB | **67%** | 59.88% | ❌ no |
-| LTC | **58%** | 63.29% | ❌ no |
-| MATIC | **49%** | 67.11% | ❌ no |
-| AVAX | **46%** | 68.49% | ❌ no |
-| ETH | **45%** | 68.97% | ❌ no |
+| DOGE | **89%** | 52.91% | ⚠️ marginal |
+| AVAX | **88%** | 53.19% | ⚠️ marginal |
+| LTC | **76%** | 56.82% | ❌ no |
+| BNB | **73%** | 57.80% | ❌ no |
+| MATIC | **68%** | 59.52% | ❌ no |
+| ADA | **55%** | 64.52% | ❌ no |
+| SOL | **44%** | 69.44% | ❌ no |
 | LINK | **43%** | 69.93% | ❌ no |
-| DOGE | **39%** | 71.94% | ❌ no |
+| ETH | **20%** | 83.33% | ❌ no |
 
 *A payout of 92% needs 52.08% accuracy just to break even.*
 
@@ -52,7 +52,8 @@
 
 | utc | status | fwd n | win% | 90%+ |
 |---|---|---|---|---|
-| 2026-12-18T00:50:59Z | OK | — | — | 29 |
+| 2026-12-18T01:50:08Z | OK | — | — | 27 |
+| 2026-12-18T00:50:59Z | OK | 0 | 0.0 | 29 |
 | 2026-12-17T23:29:15Z | OK | 0 | 0.0 | 29 |
 | 2026-12-17T22:32:32Z | OK | 0 | 0.0 | 28 |
 | 2026-12-17T21:34:42Z | OK | 0 | 0.0 | 21 |
@@ -75,7 +76,6 @@
 | 2026-12-17T04:42:07Z | OK | 0 | 0.0 | 21 |
 | 2026-12-17T03:37:36Z | OK | 0 | 0.0 | 27 |
 | 2026-12-17T02:42:45Z | OK | 0 | 0.0 | 21 |
-| 2026-12-17T01:49:45Z | OK | 0 | 0.0 | 19 |
 
 ---
 
