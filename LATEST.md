@@ -1,8 +1,8 @@
 # 🫀 MEXZEIN — HEARTBEAT
 
-**Last beat:** `2026-12-21T16:43:54Z`  
+**Last beat:** `2026-12-21T17:39:01Z`  
 **First beat:** `2026-11-29T09:21:40Z`  
-**Beats recorded:** 389 · **failures:** 150
+**Beats recorded:** 390 · **failures:** 151
 
 *Rewritten every hour by the heart. The full history lives in
 `heartbeat/LEDGER.csv` and in the git history behind it.*
@@ -25,6 +25,7 @@ _Payouts were unreachable on the last beat._
 
 | utc | status | fwd n | win% | 90%+ |
 |---|---|---|---|---|
+| 2026-12-21T17:39:01Z | FAIL | — | — | — |
 | 2026-12-21T16:43:54Z | FAIL | — | — | — |
 | 2026-12-21T15:46:25Z | FAIL | — | — | — |
 | 2026-12-21T14:49:10Z | FAIL | — | — | — |
@@ -48,7 +49,6 @@ _Payouts were unreachable on the last beat._
 | 2026-12-20T18:44:16Z | FAIL | — | — | — |
 | 2026-12-20T17:48:01Z | FAIL | — | — | — |
 | 2026-12-20T16:51:52Z | FAIL | — | — | — |
-| 2026-12-20T15:34:01Z | OK | 0 | 0.0 | 25 |
 
 ---
 
