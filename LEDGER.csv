@@ -412,3 +412,4 @@ utc,status,fwd_n,fwd_win_pct,fwd_verdict,payouts_90plus,payouts_total,btc,eth,so
 2026-12-22T14:47:01Z,OK,0,0.0,TOO_EARLY,23,101,92.0,89.0,45.0,52.0,65.0,59.0,42.0,92.0,51.0,37.0,
 2026-12-22T15:44:40Z,FAIL,,,,,,,,,,,,,,,,forward: /api/forward failed twice: <HTTPError 502: 'Bad Gateway'> | payouts: /api/payouts failed twice: <HTTPError 502: 'Bad Gateway'>
 2026-12-22T16:45:30Z,OK,0,0.0,TOO_EARLY,22,101,77.0,64.0,50.0,34.0,39.0,92.0,55.0,54.0,46.0,90.0,
+2026-12-22T17:40:45Z,OK,0,0.0,TOO_EARLY,33,101,92.0,92.0,63.0,86.0,44.0,83.0,92.0,77.0,55.0,69.0,
